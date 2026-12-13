@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventory Tracker</title>
+<meta name="theme-color" content="#1f3a5f">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<style>
+:root{--navy:#1f3a5f;--navy2:#2c5282;--bg:#f4f6f9;--card:#fff;--line:#e2e6ec;--muted:#6b7280;--red:#c0392b;--amber:#b7791f;--green:#2f855a;--grey:#718096}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:#1a202c;font-size:14px}
+header{background:var(--navy);color:#fff;padding:10px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:20}
+header h1{font-size:17px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .who{font-size:12px;opacity:.85}
+header button{background:transparent;border:1px solid rgba(255,255,255,.5);color:#fff;padding:4px 10px;border-radius:6px;cursor:pointer}
+nav{background:#fff;border-bottom:1px solid var(--line);display:flex;overflow-x:auto;position:sticky;top:46px;z-index:19}
+nav button{border:0;background:none;padding:12px 14px;font-size:14px;color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap}
+nav button.on{color:var(--navy);border-bottom-color:var(--navy);font-weight:600}
+main{max-width:1150px;margin:0 auto;padding:16px}
+.banner{background:#fff8dc;border:1px solid #f0d98c;padding:8px 12px;border-radius:8px;margin-bottom:12px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px;color:var(--navy)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px}
+.kpi .l{font-size:12px;color:var(--muted)} .kpi .v{font-size:22px;font-weight:700;color:var(--navy);margin-top:4px}
+.kpi.bad .v{color:var(--red)} .kpi.warn .v{color:var(--amber)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px} @media(max-width:800px){.grid2{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{background:#f7f9fc;text-align:left;padding:8px;border-bottom:1px solid var(--line);font-weight:600;color:#4a5568;position:sticky;top:0}
+td{padding:7px 8px;border-bottom:1px solid #f0f2f5;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tw{overflow:auto;max-height:65vh}
+.pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.p-out{background:#fde2dd;color:var(--red)} .p-low{background:#fdf0cf;color:var(--amber)} .p-ok{background:#dff3e6;color:var(--green)} .p-none{background:#edf0f4;color:var(--grey)}
+.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid #cbd2dc;border-radius:7px;background:#fff;min-width:0}
+input:focus,select:focus,textarea:focus{outline:2px solid #90cdf4;border-color:#90cdf4}
+button.b{background:var(--navy);color:#fff;border:0;padding:9px 14px;border-radius:7px;cursor:pointer;font-weight:600}
+button.b2{background:#fff;color:var(--navy);border:1px solid #cbd2dc;padding:8px 12px;border-radius:7px;cursor:pointer}
+button.x{background:none;border:0;color:var(--red);cursor:pointer;font-size:13px}
+button.lnk{background:none;border:0;color:var(--navy2);cursor:pointer;padding:0;text-decoration:underline;font:inherit}
+button:disabled{opacity:.5;cursor:default}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#4a5568;font-weight:600}
+.form label.wide{grid-column:1/-1}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.seg button{border:1px solid #cbd2dc;background:#fff;padding:8px 12px;border-radius:20px;cursor:pointer}
+.seg button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+.muted{color:var(--muted);font-size:12px}
+.bars{display:flex;align-items:flex-end;gap:6px;height:170px;padding-top:10px}
+.bars .c{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:2px}
+.bars .bw{display:flex;align-items:flex-end;gap:2px;height:140px;width:100%;justify-content:center}
+.bars .r{width:42%;background:var(--navy2);border-radius:3px 3px 0 0;min-height:1px}
+.bars .p{width:42%;background:#68d391;border-radius:3px 3px 0 0;min-height:1px}
+.bars .m{font-size:10px;color:var(--muted)}
+.legend{font-size:11px;color:var(--muted);margin-top:6px} .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 10px;vertical-align:middle}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;z-index:50;overflow:auto}
+.modal .card{max-width:640px;width:100%}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1a202c;color:#fff;padding:10px 16px;border-radius:8px;display:none;z-index:60;max-width:90vw}
+#toast.err{background:var(--red)}
+.login{max-width:360px;margin:60px auto}
+.login .card{padding:24px} .login input{width:100%;margin-bottom:10px}
+.hint{background:#f7f9fc;border-left:3px solid var(--navy2);padding:8px 10px;font-size:12px;margin:8px 0;color:#4a5568}
+</style>
+</head>
+<body>
+<div id="app"><main><p class="muted">Loading…</p></main></div>
+<div id="toast"></div>
+<script>
+"use strict";
+const CFG = window.APP_CONFIG || {};
+const CUR = CFG.CURRENCY || "₹";
+const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+const TABLES = ["locations","vendors","items","bom","transactions"];
+const TYPES = {purchase:"Purchase",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
+const REASONS = ["Damaged","Expired","Lost / Theft","Stock count correction","Sample / Free","Customer return"];
+
+// ---------------- helpers
+const $ = (s, el=document) => el.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
+const fmtN = v => (Math.round(num(v)*100)/100).toLocaleString("en-IN");
+const fmtM = v => CUR + Math.round(num(v)).toLocaleString("en-IN");
+const fmtM2 = v => CUR + num(v).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const today = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
+const fmtD = s => s ? new Date(s+"T00:00:00").toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"}) : "";
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : "b"+Date.now()+Math.random().toString(16).slice(2));
+function toast(msg, err){ const t=$("#toast"); t.textContent=msg; t.className=err?"err":""; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none", err?6000:2500); }
+
+// ---------------- data layer (Supabase or local demo)
+const Local = {
+  key:"invtracker_demo_v1",
+  load(){ try{ const d=JSON.parse(localStorage.getItem(this.key)); if(d) return d; }catch(e){} const d=seedDemo(); this.save(d); return d; },
+  save(d){ try{ localStorage.setItem(this.key, JSON.stringify(d)); }catch(e){} },
+  data:null,
+  async init(){ this.data=this.load(); },
+  async all(t){ return JSON.parse(JSON.stringify(this.data[t])); },
+  nextId(t){ return this.data[t].reduce((m,r)=>Math.max(m,r.id),0)+1; },
+  async insert(t, rows){ rows=[].concat(rows); const out=[]; for(const r of rows){ const rec={...r,id:this.nextId(t),created_at:new Date().toISOString()}; if(t==="transactions") rec.created_by=rec.created_by||"demo"; this.check(t,rec); this.data[t].push(rec); out.push(rec);} this.save(this.data); return out; },
+  async update(t,id,patch){ const r=this.data[t].find(x=>x.id===id); const nr={...r,...patch}; this.check(t,nr,id); Object.assign(r,patch); this.save(this.data); },
+  async remove(t,ids){ ids=[].concat(ids); if(t==="items"&&this.data.transactions.some(x=>ids.includes(x.item_id))) throw new Error("This item has transactions — it can't be deleted. Mark it inactive instead.");
+    if(t==="locations"&&this.data.transactions.some(x=>ids.includes(x.location_id)||ids.includes(x.to_location_id))) throw new Error("This location has transactions — it can't be deleted.");
+    this.data[t]=this.data[t].filter(r=>!ids.includes(r.id));
+    if(t==="items") this.data.bom=this.data.bom.filter(b=>!ids.includes(b.finished_item_id)&&!ids.includes(b.material_item_id));
+    if(t==="vendors") this.data.items.forEach(i=>{ if(ids.includes(i.vendor_id)) i.vendor_id=null; });
+    this.save(this.data); },
+  check(t,r,id){ const uniq={items:"sku",locations:"name",vendors:"name"}[t];
+    if(uniq && this.data[t].some(x=>x.id!==id && String(x[uniq]).toLowerCase()===String(r[uniq]).toLowerCase())) throw new Error(`"${r[uniq]}" already exists.`); },
+  reset(){ localStorage.removeItem(this.key); }
+};
+let sb=null;
+const Remote = {
+  async init(){},
+  async all(t){ const out=[]; const page=1000; for(let from=0;;from+=page){ const {data,error}=await sb.from(t).select("*").order("id").range(from,from+page-1); if(error) throw error; out.push(...data); if(data.length<page) break; } return out; },
+  async insert(t,rows){ const {data,error}=await sb.from(t).insert(rows).select(); if(error) throw friendly(error); return data; },
+  async update(t,id,patch){ const {error}=await sb.from(t).update(patch).eq("id",id); if(error) throw friendly(error); },
+  async remove(t,ids){ const {error}=await sb.from(t).delete().in("id",[].concat(ids)); if(error) throw friendly(error); }
+};
+function friendly(e){ const m=e.message||String(e);
+  if(e.code==="23505") return new Error("That name/SKU already exists.");
+  if(e.code==="23503"||e.code==="23001") return new Error("It's used by other records (transactions or items), so it can't be deleted.");
+  if(e.code==="23514") return new Error("Check the values: quantity must be more than 0 (only adjustments can be negative) and a transfer needs two different locations.");
+  if(/JWT|auth/i.test(m)) return new Error("Session expired — please sign in again.");
+  return new Error(m); }
+const DB = LIVE ? Remote : Local;
+
+// ---------------- state
+const S = { tab:"dash", user:null, d:{locations:[],vendors:[],items:[],bom:[],transactions:[]}, year:new Date().getFullYear(), loc:null, entryType:"sale" };
+async function reload(){ const res=await Promise.all(TABLES.map(t=>DB.all(t))); TABLES.forEach((t,i)=>S.d[t]=res[i]); compute(); }
+
+function compute(){
+  const {items,transactions}=S.d;
+  const by={}; items.forEach(i=>by[i.id]={...i,stock:0,loc:{},purchased:0,produced:0,used:0,sold:0,adjusted:0,revenue:0,cogs:0,last_sale:null});
+  const add=(it,loc,q)=>{ if(!it||loc==null) return; it.stock+=q; it.loc[loc]=(it.loc[loc]||0)+q; };
+  for(const t of transactions){ const it=by[t.item_id]; if(!it) continue; const q=num(t.qty);
+    switch(t.type){
+      case "purchase": add(it,t.location_id,q); it.purchased+=q; break;
+      case "sale": add(it,t.location_id,-q); it.sold+=q; it.revenue+=q*num(t.unit_price)-num(t.discount); it.cogs+=q*num(t.unit_cost); if(!it.last_sale||t.tx_date>it.last_sale) it.last_sale=t.tx_date; break;
+      case "adjustment": add(it,t.location_id,q); it.adjusted+=q; break;
+      case "transfer": add(it,t.location_id,-q); add(it,t.to_location_id,q); break;
+      case "production": add(it,t.location_id,q); it.produced+=q; break;
+      case "consume": add(it,t.location_id,-q); it.used+=q; break;
+    } }
+  for(const it of Object.values(by)){ it.value=it.stock*num(it.unit_cost); it.profit=it.revenue-it.cogs; it.margin=it.revenue?it.profit/it.revenue:0;
+    it.status = it.stock<=0?"Out of Stock": it.stock<=num(it.reorder_level)?"Low Stock": (it.type!=="Material"&&it.sold===0)?"No Sales":"In Stock"; }
+  S.calc=by;
+}
+const itemById = id => S.calc[id];
+const locName = id => (S.d.locations.find(l=>l.id===id)||{}).name||"—";
+const vendName = id => (S.d.vendors.find(v=>v.id===id)||{}).name||"";
+const pill = s => `<span class="pill ${ {"Out of Stock":"p-out","Low Stock":"p-low","In Stock":"p-ok"}[s]||"p-none"}">${esc(s)}</span>`;
+const activeItems = () => Object.values(S.calc).filter(i=>i.active!==false).sort((a,b)=>a.name.localeCompare(b.name));
+function itemOptions(sel, filter){ return activeItems().filter(filter||(()=>true)).map(i=>`<option value="${i.id}" ${i.id==sel?"selected":""}>${esc(i.sku)} — ${esc(i.name)}</option>`).join(""); }
+function locOptions(sel, blank){ return (blank?`<option value="">${blank}</option>`:"")+S.d.locations.map(l=>`<option value="${l.id}" ${l.id==sel?"selected":""}>${esc(l.name)}</option>`).join(""); }
+
+// ---------------- shell
+const TABS=[["dash","Dashboard"],["entry","+ New Entry"],["items","Items"],["locs","Stock by Location"],["hist","History"],["setup","Setup"]];
+function shell(inner){
+  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}</span>`:""}${LIVE?`<button onclick="logout()">Sign out</button>`:""}</header>
+  <nav>${TABS.map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}</nav>
+  <main>${LIVE?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main>`;
+}
+function go(tab){ S.tab=tab; render(); window.scrollTo(0,0); }
+function render(){ const v={dash:vDash,entry:vEntry,items:vItems,locs:vLocs,hist:vHist,setup:vSetup}[S.tab]; $("#app").innerHTML=shell(v()); after[S.tab]&&after[S.tab](); }
+const after={};
+
+// ---------------- dashboard
+function vDash(){
+  const all=Object.values(S.calc).filter(i=>i.active!==false);
+  const yrs=[...new Set(S.d.transactions.filter(t=>t.type==="sale").map(t=>+t.tx_date.slice(0,4)))].concat(new Date().getFullYear()); const years=[...new Set(yrs)].sort((a,b)=>b-a);
+  const sales=S.d.transactions.filter(t=>t.type==="sale"&&+t.tx_date.slice(0,4)===S.year);
+  const m=Array.from({length:12},()=>({r:0,c:0,u:0}));
+  let R=0,C=0,U=0; const prodRev={};
+  for(const t of sales){ const mo=+t.tx_date.slice(5,7)-1, q=num(t.qty), r=q*num(t.unit_price)-num(t.discount), c=q*num(t.unit_cost); m[mo].r+=r; m[mo].c+=c; m[mo].u+=q; R+=r; C+=c; U+=q;
+    const p=prodRev[t.item_id]||(prodRev[t.item_id]={r:0,c:0,u:0}); p.r+=r; p.c+=c; p.u+=q; }
+  const P=R-C; const maxv=Math.max(1,...m.map(x=>x.r));
+  const out=all.filter(i=>i.status==="Out of Stock"), low=all.filter(i=>i.status==="Low Stock");
+  const reorder=[...out,...low];
+  const top=Object.entries(prodRev).map(([id,v])=>({it:itemById(+id),...v})).filter(x=>x.it).sort((a,b)=>b.r-a.r).slice(0,10);
+  const cats={}; all.forEach(i=>{ const k=i.category||"Uncategorised"; const c=cats[k]||(cats[k]={u:0,v:0,r:0,p:0}); c.u+=i.stock; c.v+=i.value; });
+  Object.entries(prodRev).forEach(([id,v])=>{ const it=itemById(+id); if(!it) return; const c=cats[it.category||"Uncategorised"]||(cats[it.category||"Uncategorised"]={u:0,v:0,r:0,p:0}); c.r+=v.r; c.p+=v.r-v.c; });
+  const MN=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  return `
+  <div class="kpis">
+    <div class="kpi"><div class="l">Items tracked</div><div class="v">${all.length}</div></div>
+    <div class="kpi"><div class="l">Units in stock</div><div class="v">${fmtN(all.reduce((s,i)=>s+i.stock,0))}</div></div>
+    <div class="kpi"><div class="l">Stock value (cost)</div><div class="v">${fmtM(all.reduce((s,i)=>s+i.value,0))}</div></div>
+    <div class="kpi ${out.length?"bad":""}"><div class="l">Out of stock</div><div class="v">${out.length}</div></div>
+    <div class="kpi ${low.length?"warn":""}"><div class="l">Low stock</div><div class="v">${low.length}</div></div>
+  </div>
+  <div class="row"><b>Sales for</b> <select onchange="S.year=+this.value;render()">${years.map(y=>`<option ${y===S.year?"selected":""}>${y}</option>`).join("")}</select></div>
+  <div class="kpis">
+    <div class="kpi"><div class="l">Revenue</div><div class="v">${fmtM(R)}</div></div>
+    <div class="kpi"><div class="l">Cost of goods sold</div><div class="v">${fmtM(C)}</div></div>
+    <div class="kpi"><div class="l">Gross profit</div><div class="v">${fmtM(P)}</div></div>
+    <div class="kpi"><div class="l">Margin</div><div class="v">${R?(P/R*100).toFixed(1):"0.0"}%</div></div>
+    <div class="kpi"><div class="l">Units sold</div><div class="v">${fmtN(U)}</div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Monthly revenue &amp; profit — ${S.year}</h2>
+      <div class="bars">${m.map((x,i)=>`<div class="c" title="${MN[i]}: revenue ${fmtM(x.r)}, profit ${fmtM(x.r-x.c)}"><div class="bw"><div class="r" style="height:${x.r/maxv*100}%"></div><div class="p" style="height:${Math.max(0,x.r-x.c)/maxv*100}%"></div></div><div class="m">${MN[i]}</div></div>`).join("")}</div>
+      <div class="legend"><i style="background:var(--navy2)"></i>Revenue<i style="background:#68d391"></i>Profit</div></div>
+    <div class="card"><h2>Reorder list (${reorder.length})</h2>
+      ${reorder.length?`<div class="tw" style="max-height:220px"><table><tr><th>Item</th><th>Status</th><th class="n">Stock</th><th class="n">Order</th><th>Vendor</th></tr>
+      ${reorder.map(i=>`<tr><td>${esc(i.name)}<div class="muted">${esc(i.sku)}</div></td><td>${pill(i.status)}</td><td class="n">${fmtN(i.stock)}</td><td class="n">${fmtN(i.reorder_qty)}</td><td>${esc(vendName(i.vendor_id))}</td></tr>`).join("")}</table></div>`:`<p class="muted">Nothing to reorder. 👍</p>`}</div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Top 10 products — ${S.year}</h2>${top.length?`<table><tr><th>#</th><th>Item</th><th class="n">Units</th><th class="n">Revenue</th><th class="n">Margin</th></tr>
+      ${top.map((x,k)=>`<tr><td>${k+1}</td><td>${esc(x.it.name)}</td><td class="n">${fmtN(x.u)}</td><td class="n">${fmtM(x.r)}</td><td class="n">${x.r?((x.r-x.c)/x.r*100).toFixed(1):"0.0"}%</td></tr>`).join("")}</table>`:`<p class="muted">No sales in ${S.year}.</p>`}</div>
+    <div class="card"><h2>By category</h2><table><tr><th>Category</th><th class="n">Units</th><th class="n">Stock value</th><th class="n">Revenue ${S.year}</th><th class="n">Profit</th></tr>
+      ${Object.entries(cats).sort((a,b)=>b[1].r-a[1].r).map(([k,c])=>`<tr><td>${esc(k)}</td><td class="n">${fmtN(c.u)}</td><td class="n">${fmtM(c.v)}</td><td class="n">${fmtM(c.r)}</td><td class="n">${fmtM(c.p)}</td></tr>`).join("")}</table></div>
+  </div>`;
+}
+
+// ---------------- new entry
+function vEntry(){
+  const t=S.entryType;
+  if(!S.d.locations.length || !S.d.items.length) return `<div class="card"><h2>New entry</h2><p>First add at least one <b>location</b> and one <b>item</b> in <button class="lnk" onclick="go('setup')">Setup</button> / <button class="lnk" onclick="go('items')">Items</button>.</p></div>`;
+  const f=[]; const L=(lab,html,wide)=>f.push(`<label class="${wide?"wide":""}">${lab}${html}</label>`);
+  const finished = new Set(S.d.bom.map(b=>b.finished_item_id));
+  L("Date",`<input type="date" name="tx_date" value="${today()}" required>`);
+  L(t==="production"?"Finished item":"Item",`<select name="item_id" required onchange="entryItemChanged(this)"><option value="">— choose —</option>${itemOptions(null, t==="production"?(i=>finished.has(i.id)):null)}</select>`, true);
+  L(t==="transfer"?"From location":"Location",`<select name="location_id" required>${locOptions(S.d.locations[0]&&S.d.locations[0].id)}</select>`);
+  if(t==="transfer") L("To location",`<select name="to_location_id" required>${locOptions(S.d.locations[1]&&S.d.locations[1].id)}</select>`);
+  L(t==="adjustment"?"Qty change (+ add / − remove)":"Quantity",`<input type="number" name="qty" step="any" required ${t==="adjustment"?"":'min="0.001"'} oninput="entryTotal()">`);
+  if(t==="purchase"){ L("Unit cost ("+CUR+")",`<input type="number" name="unit_cost" step="any" min="0" oninput="entryTotal()">`); L("Vendor",`<select name="party"><option value=""></option>${S.d.vendors.map(v=>`<option>${esc(v.name)}</option>`).join("")}</select>`); L("PO / bill no.",`<input name="ref">`); L("Update item's unit cost?",`<select name="upd_cost"><option value="1">Yes, use this cost</option><option value="">No</option></select>`); }
+  if(t==="sale"){ L("Unit price ("+CUR+")",`<input type="number" name="unit_price" step="any" min="0" oninput="entryTotal()">`); L("Discount ("+CUR+", total)",`<input type="number" name="discount" step="any" min="0" value="0" oninput="entryTotal()">`); L("Customer",`<input name="party" placeholder="Walk-in">`); L("Invoice / order no.",`<input name="ref">`); }
+  if(t==="adjustment") L("Reason",`<select name="reason">${REASONS.map(r=>`<option>${r}</option>`).join("")}</select>`);
+  if(t==="production") L("Batch no.",`<input name="ref">`);
+  L("Notes",`<input name="notes">`, true);
+  return `<div class="card"><h2>New entry</h2>
+    <div class="seg">${["sale","purchase","transfer","adjustment","production"].map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';render()">${TYPES[k]}</button>`).join("")}</div>
+    <form id="ef" class="form" onsubmit="saveEntry(event)">${f.join("")}
+      <div class="wide" style="grid-column:1/-1"><div id="einfo" class="hint" style="display:none"></div>
+      <button class="b" type="submit">Save ${TYPES[t].toLowerCase()}</button> <span id="etot" class="muted"></span></div></form>
+    ${t==="production"?`<p class="muted">Only items that have a Bill of Materials appear here (Setup → Bill of Materials). Materials are deducted automatically from the same location.</p>`:""}
+  </div>${recentList(8)}`;
+}
+function entryItemChanged(sel){ const it=itemById(+sel.value); const f=$("#ef"); const info=$("#einfo"); if(!it){info.style.display="none";return;}
+  if(f.unit_price && !f.unit_price.value) f.unit_price.value=it.sell_price||"";
+  if(f.unit_cost && !f.unit_cost.value) f.unit_cost.value=it.unit_cost||"";
+  const parts=S.d.locations.map(l=>`${esc(l.name)}: <b>${fmtN(it.loc[l.id]||0)}</b>`).join(" · ");
+  let extra=""; if(S.entryType==="production"){ const lines=S.d.bom.filter(b=>b.finished_item_id===it.id).map(b=>{const m=itemById(b.material_item_id); return m?`${fmtN(b.qty_per_unit)} × ${esc(m.name)}`:"";}); extra=`<br>Each unit uses: ${lines.join(", ")}`; }
+  info.innerHTML=`${esc(it.name)} — stock ${parts} ${pill(it.status)}${extra}`; info.style.display="block"; entryTotal(); }
+function entryTotal(){ const f=$("#ef"); if(!f) return; const q=num(f.qty&&f.qty.value); let s="";
+  if(f.unit_price) s="Total: "+fmtM2(q*num(f.unit_price.value)-num(f.discount&&f.discount.value));
+  if(f.unit_cost) s="Total: "+fmtM2(q*num(f.unit_cost.value)); $("#etot").textContent=q?s:""; }
+async function saveEntry(e){ e.preventDefault(); const f=e.target, t=S.entryType, btn=f.querySelector("button[type=submit]");
+  const g=n=>f[n]?f[n].value.trim():""; const it=itemById(+g("item_id")); if(!it) return toast("Choose an item",1);
+  const q=num(g("qty")); if(!q || (t!=="adjustment"&&q<=0)) return toast("Enter a valid quantity",1);
+  const loc=+g("location_id"); const rec={tx_date:g("tx_date"),type:t,item_id:it.id,location_id:loc,qty:q,notes:g("notes")||null,ref:g("ref")||null,party:g("party")||null};
+  if(t==="transfer"){ rec.to_location_id=+g("to_location_id"); if(rec.to_location_id===loc) return toast("From and To must be different",1); }
+  if(t==="sale"){ rec.unit_price=num(g("unit_price")); rec.discount=num(g("discount")); rec.unit_cost=num(it.unit_cost); }
+  if(t==="purchase"){ rec.unit_cost=num(g("unit_cost")); }
+  if(t==="adjustment") rec.reason=g("reason");
+  const rows=[rec];
+  if(t==="production"){ const bom=S.d.bom.filter(b=>b.finished_item_id===it.id); if(!bom.length) return toast("This item has no Bill of Materials",1);
+    rec.batch_id=uuid(); bom.forEach(b=>rows.push({tx_date:rec.tx_date,type:"consume",item_id:b.material_item_id,location_id:loc,qty:num(b.qty_per_unit)*q,batch_id:rec.batch_id,ref:rec.ref,notes:"For "+it.sku})); }
+  // stock warning (doesn't block — real life sometimes logs late)
+  const short=[]; if(["sale","transfer"].includes(t) && (it.loc[loc]||0)<q) short.push(`${it.name}: only ${fmtN(it.loc[loc]||0)} at ${locName(loc)}`);
+  if(t==="adjustment" && (it.loc[loc]||0)+q<0) short.push(`${it.name}: only ${fmtN(it.loc[loc]||0)} at ${locName(loc)}`);
+  rows.filter(r=>r.type==="consume").forEach(r=>{ const m=itemById(r.item_id); if((m.loc[loc]||0)<r.qty) short.push(`${m.name}: need ${fmtN(r.qty)}, have ${fmtN(m.loc[loc]||0)}`); });
+  if(short.length && !confirm("Stock will go below zero:\n\n"+short.join("\n")+"\n\nSave anyway?")) return;
+  btn.disabled=true;
+  try{ await DB.insert("transactions", rows);
+    if(t==="purchase" && g("upd_cost") && rec.unit_cost>0 && rec.unit_cost!==num(it.unit_cost)) await DB.update("items", it.id, {unit_cost:rec.unit_cost});
+    await reload(); toast(TYPES[t]+" saved"); const keepDate=rec.tx_date; render(); const nf=$("#ef"); if(nf) nf.tx_date.value=keepDate;
+  }catch(err){ toast(err.message,1); btn.disabled=false; } }
+function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
+  const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : t.type==="purchase" ? fmtM2(q*num(t.unit_cost)) : "";
+  const where = t.type==="transfer" ? `${esc(locName(t.location_id))} → ${esc(locName(t.to_location_id))}` : esc(locName(t.location_id));
+  const sign = ["sale","consume"].includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(t.type==="transfer"?"":"+");
+  return `<tr><td>${fmtD(t.tx_date)}</td><td class="t-${t.type}"><b>${TYPES[t.type]}</b></td><td>${it?esc(it.name):"?"}<div class="muted">${it?esc(it.sku):""}</div></td><td>${where}</td><td class="n">${sign}${fmtN(Math.abs(q))}</td><td class="n">${amt}</td>
+  <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}</div></td>${del&&t.type!=="consume"?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
+function recentList(n){ const r=[...S.d.transactions].filter(t=>t.type!=="consume").sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
+  return `<div class="card"><h2>Last ${n} entries</h2><div class="tw"><table><tr><th>Date</th><th>Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr>${r.map(t=>txRow(t,true)).join("")}</table></div></div>`; }
+async function delTx(id){ const t=S.d.transactions.find(x=>x.id===id); if(!t) return; const it=itemById(t.item_id);
+  if(!confirm(`Delete this ${TYPES[t.type].toLowerCase()} of ${fmtN(t.qty)} × ${it?it.name:""} (${fmtD(t.tx_date)})?${t.batch_id?"\n\nThe materials used for this batch will be put back too.":""}\n\nThis can't be undone.`)) return;
+  try{ const ids = t.batch_id ? S.d.transactions.filter(x=>x.batch_id===t.batch_id).map(x=>x.id) : [id]; await DB.remove("transactions", ids); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
+
+// ---------------- items
+S.itemQ=""; S.itemF="";
+function vItems(){
+  const q=S.itemQ.toLowerCase(); const list=Object.values(S.calc).filter(i=>(!q||(i.sku+" "+i.name+" "+(i.category||"")).toLowerCase().includes(q)) && (!S.itemF||(S.itemF==="inactive"?i.active===false:(i.status===S.itemF&&i.active!==false)))).sort((a,b)=>a.name.localeCompare(b.name));
+  return `<div class="card"><div class="row"><input id="iq" placeholder="Search SKU, name, category" value="${esc(S.itemQ)}" style="flex:1;min-width:180px" oninput="S.itemQ=this.value;clearTimeout(window._iq);window._iq=setTimeout(()=>{render();const e=$('#iq');e.focus();e.setSelectionRange(e.value.length,e.value.length)},250)">
+    <select onchange="S.itemF=this.value;render()"><option value="">All statuses</option>${["Out of Stock","Low Stock","No Sales","In Stock"].map(s=>`<option ${S.itemF===s?"selected":""}>${s}</option>`).join("")}<option value="inactive" ${S.itemF==="inactive"?"selected":""}>Inactive</option></select>
+    <button class="b" onclick="editItem()">+ Add item</button><button class="b2" onclick="exportItems()">Export CSV</button></div>
+  <div class="tw"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th class="n">Cost</th><th class="n">Price</th><th class="n">Stock</th><th class="n">Reorder at</th><th class="n">Value</th><th>Status</th><th class="n">Sold</th><th class="n">Revenue</th><th class="n">Margin</th><th>Last sale</th></tr>
+  ${list.map(i=>`<tr style="cursor:pointer" onclick="editItem(${i.id})"><td>${esc(i.sku)}</td><td><b>${esc(i.name)}</b>${i.type==="Material"?' <span class="muted">(material)</span>':""}${i.active===false?' <span class="muted">(inactive)</span>':""}</td><td>${esc(i.category||"")}</td><td class="n">${fmtM2(i.unit_cost)}</td><td class="n">${i.type==="Material"?"":fmtM2(i.sell_price)}</td><td class="n"><b>${fmtN(i.stock)}</b> ${esc(i.unit||"")}</td><td class="n">${fmtN(i.reorder_level)}</td><td class="n">${fmtM(i.value)}</td><td>${pill(i.status)}</td><td class="n">${fmtN(i.sold)}</td><td class="n">${fmtM(i.revenue)}</td><td class="n">${i.revenue?(i.margin*100).toFixed(1)+"%":""}</td><td>${fmtD(i.last_sale)}</td></tr>`).join("")||`<tr><td colspan="13" class="muted">No items.</td></tr>`}
+  </table></div><p class="muted">${list.length} items · click a row to edit · all-time sales figures</p></div>`;
+}
+function modal(html){ const m=document.createElement("div"); m.className="modal"; m.innerHTML=`<div class="card">${html}</div>`; m.onclick=e=>{ if(e.target===m) m.remove(); }; document.body.appendChild(m); return m; }
+function editItem(id){ const i=id?S.d.items.find(x=>x.id===id):{type:"Product",unit:"Pcs",active:true}; const c=id?itemById(id):null;
+  const cats=[...new Set(S.d.items.map(x=>x.category).filter(Boolean))];
+  const m=modal(`<h2>${id?"Edit item":"Add item"}</h2><form class="form" id="itf">
+    <label>SKU / code<input name="sku" required value="${esc(i.sku||"")}"></label>
+    <label class="wide">Item name<input name="name" required value="${esc(i.name||"")}"></label>
+    <label>Category<input name="category" list="catl" value="${esc(i.category||"")}"><datalist id="catl">${cats.map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label>
+    <label>Type<select name="type"><option ${i.type==="Product"?"selected":""}>Product</option><option ${i.type==="Material"?"selected":""}>Material</option></select></label>
+    <label>Unit<input name="unit" value="${esc(i.unit||"Pcs")}"></label>
+    <label>Preferred vendor<select name="vendor_id"><option value=""></option>${S.d.vendors.map(v=>`<option value="${v.id}" ${v.id===i.vendor_id?"selected":""}>${esc(v.name)}</option>`).join("")}</select></label>
+    <label>Unit cost (${CUR})<input type="number" step="any" min="0" name="unit_cost" value="${i.unit_cost??""}"></label>
+    <label>Selling price (${CUR})<input type="number" step="any" min="0" name="sell_price" value="${i.sell_price??""}"></label>
+    <label>Reorder level<input type="number" step="any" min="0" name="reorder_level" value="${i.reorder_level??""}"></label>
+    <label>Reorder qty<input type="number" step="any" min="0" name="reorder_qty" value="${i.reorder_qty??""}"></label>
+    <label>Active<select name="active"><option value="1" ${i.active!==false?"selected":""}>Yes</option><option value="" ${i.active===false?"selected":""}>No (hide from entry lists)</option></select></label>
+    ${c?`<div class="wide hint" style="grid-column:1/-1">Stock: ${S.d.locations.map(l=>`${esc(l.name)} <b>${fmtN(c.loc[l.id]||0)}</b>`).join(" · ")} — total <b>${fmtN(c.stock)}</b></div>`:""}
+    <div style="grid-column:1/-1" class="row"><button class="b" type="submit">Save</button><button class="b2" type="button" onclick="this.closest('.modal').remove()">Cancel</button>${id?`<span style="flex:1"></span><button class="x" type="button" onclick="delItem(${id})">Delete item</button>`:""}</div></form>`);
+  $("#itf",m).onsubmit=async e=>{ e.preventDefault(); const f=e.target; const rec={sku:f.sku.value.trim(),name:f.name.value.trim(),category:f.category.value.trim()||null,type:f.type.value,unit:f.unit.value.trim()||"Pcs",vendor_id:f.vendor_id.value?+f.vendor_id.value:null,unit_cost:num(f.unit_cost.value),sell_price:num(f.sell_price.value),reorder_level:num(f.reorder_level.value),reorder_qty:num(f.reorder_qty.value),active:!!f.active.value};
+    try{ if(id) await DB.update("items",id,rec); else await DB.insert("items",rec); m.remove(); await reload(); render(); toast("Item saved"); }catch(err){ toast(err.message,1); } };
+}
+async function delItem(id){ if(!confirm("Delete this item permanently? (Only possible if it has no transactions.)")) return; try{ await DB.remove("items",id); document.querySelector(".modal")?.remove(); await reload(); render(); toast("Item deleted"); }catch(e){ toast(e.message,1); } }
+
+// ---------------- stock by location
+function vLocs(){
+  if(!S.d.locations.length) return `<div class="card">Add locations in Setup first.</div>`;
+  if(!S.loc || !S.d.locations.some(l=>l.id===S.loc)) S.loc=S.d.locations[0].id;
+  const its=activeItems(); const sum=S.d.locations.map(l=>({l,u:its.reduce((s,i)=>s+(i.loc[l.id]||0),0),v:its.reduce((s,i)=>s+(i.loc[l.id]||0)*num(i.unit_cost),0)}));
+  const here=its.map(i=>({i,q:i.loc[S.loc]||0})).filter(x=>x.q!==0||S.showZero);
+  return `<div class="card"><h2>All locations</h2><table><tr><th>Location</th><th class="n">Units</th><th class="n">Value at cost</th></tr>
+    ${sum.map(x=>`<tr><td><button class="lnk" onclick="S.loc=${x.l.id};render()">${esc(x.l.name)}</button></td><td class="n">${fmtN(x.u)}</td><td class="n">${fmtM(x.v)}</td></tr>`).join("")}
+    <tr><td><b>Total</b></td><td class="n"><b>${fmtN(sum.reduce((s,x)=>s+x.u,0))}</b></td><td class="n"><b>${fmtM(sum.reduce((s,x)=>s+x.v,0))}</b></td></tr></table></div>
+  <div class="card"><div class="row"><b>Location</b><select onchange="S.loc=+this.value;render()">${locOptions(S.loc)}</select>
+    <label class="muted"><input type="checkbox" ${S.showZero?"checked":""} onchange="S.showZero=this.checked;render()"> show zero-stock items</label></div>
+  <div class="tw"><table><tr><th>SKU</th><th>Item</th><th class="n">Stock here</th><th class="n">Value</th><th class="n">Total (all locations)</th></tr>
+  ${here.map(({i,q})=>`<tr><td>${esc(i.sku)}</td><td>${esc(i.name)}</td><td class="n" style="${q<0?"color:var(--red)":""}"><b>${fmtN(q)}</b></td><td class="n">${fmtM(q*num(i.unit_cost))}</td><td class="n">${fmtN(i.stock)}</td></tr>`).join("")||`<tr><td colspan="5" class="muted">No stock here.</td></tr>`}</table></div></div>`;
+}
+
+// ---------------- history
+S.h={type:"",q:"",from:"",to:"",loc:""};
+function vHist(){ const h=S.h; const q=h.q.toLowerCase();
+  const list=S.d.transactions.filter(t=>(!h.type||t.type===h.type)&&(!h.from||t.tx_date>=h.from)&&(!h.to||t.tx_date<=h.to)&&(!h.loc||t.location_id==h.loc||t.to_location_id==h.loc)&&(!q||(()=>{const it=itemById(t.item_id);return ((it?it.sku+" "+it.name:"")+" "+[t.party,t.ref,t.notes,t.reason].join(" ")).toLowerCase().includes(q);})())).sort((a,b)=>b.tx_date.localeCompare(a.tx_date)||b.id-a.id);
+  const shown=list.slice(0,500);
+  return `<div class="card"><div class="row">
+    <select onchange="S.h.type=this.value;render()"><option value="">All types</option>${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${h.type===k?"selected":""}>${v}</option>`).join("")}</select>
+    <select onchange="S.h.loc=this.value;render()">${locOptions(h.loc,"All locations")}</select>
+    <input type="date" value="${h.from}" onchange="S.h.from=this.value;render()" title="From"> <input type="date" value="${h.to}" onchange="S.h.to=this.value;render()" title="To">
+    <input placeholder="Item / customer / ref" value="${esc(h.q)}" onchange="S.h.q=this.value;render()">
+    <button class="b2" onclick="exportTx()">Export CSV</button></div>
+  <div class="tw"><table><tr><th>Date</th><th>Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr>${shown.map(t=>txRow(t,true)).join("")||`<tr><td colspan="8" class="muted">No entries.</td></tr>`}</table></div>
+  <p class="muted">${list.length} entries${list.length>500?" (showing latest 500 — export CSV for all)":""}</p></div>`; }
+
+// ---------------- setup
+function vSetup(){
+  const fin=[...new Set(S.d.bom.map(b=>b.finished_item_id))];
+  return `<div class="grid2">
+  <div class="card"><h2>Locations</h2><table>${S.d.locations.map(l=>`<tr><td>${esc(l.name)}</td><td style="text-align:right"><button class="lnk" onclick="renameRow('locations',${l.id})">Rename</button> <button class="x" onclick="delRow('locations',${l.id})">Delete</button></td></tr>`).join("")}</table>
+    <form class="row" style="margin-top:8px" onsubmit="addRow(event,'locations')"><input name="name" placeholder="New location (warehouse, store, site…)" required style="flex:1"><button class="b">Add</button></form></div>
+  <div class="card"><h2>Vendors</h2><table>${S.d.vendors.map(v=>`<tr><td><b>${esc(v.name)}</b><div class="muted">${esc([v.contact,v.phone,v.email].filter(Boolean).join(" · "))}${v.lead_days?` · lead time ${v.lead_days} days`:""}</div></td><td style="text-align:right;white-space:nowrap"><button class="lnk" onclick="editVendor(${v.id})">Edit</button> <button class="x" onclick="delRow('vendors',${v.id})">Delete</button></td></tr>`).join("")}</table>
+    <div style="margin-top:8px"><button class="b" onclick="editVendor()">+ Add vendor</button></div></div>
+  </div>
+  <div class="card"><h2>Bill of Materials</h2><p class="muted">For items you make or assemble (combo packs, kits). Production entries deduct these materials automatically.</p>
+    ${fin.map(fid=>{ const f=itemById(fid); return `<div class="hint"><b>${f?esc(f.name):"?"}</b> — ${S.d.bom.filter(b=>b.finished_item_id===fid).map(b=>{const m=itemById(b.material_item_id);return `${fmtN(b.qty_per_unit)} × ${m?esc(m.name):"?"} <button class="x" onclick="delRow('bom',${b.id})">✕</button>`;}).join(" · ")}</div>`; }).join("")||'<p class="muted">No BOM yet.</p>'}
+    <form class="row" onsubmit="addBom(event)"><select name="f" required><option value="">Finished item…</option>${itemOptions(null,i=>i.type!=="Material")}</select>
+      <select name="m" required><option value="">Uses material/item…</option>${itemOptions()}</select><input name="q" type="number" step="any" min="0.001" placeholder="Qty per unit" required style="width:120px"><button class="b">Add line</button></form></div>
+  <div class="card"><h2>Import items from CSV</h2><p class="muted">Columns (header row required): <code>sku,name,category,type,unit,unit_cost,sell_price,reorder_level,reorder_qty</code>. Existing SKUs are updated; new ones are added.</p>
+    <div class="row"><input type="file" id="csvf" accept=".csv,text/csv"><button class="b" onclick="importItems()">Import</button><button class="b2" onclick="templateCsv()">Download template</button></div>
+    <div class="row"><b>Opening stock:</b> <span class="muted">to load your current stock, add an <code>opening_qty</code> column and choose the location:</span> <select id="csvloc">${locOptions(null)}</select></div></div>
+  <div class="card"><h2>Backup</h2><div class="row"><button class="b2" onclick="exportItems()">Items + stock (CSV)</button><button class="b2" onclick="exportTx()">All transactions (CSV)</button><button class="b2" onclick="exportStockLoc()">Stock by location (CSV)</button></div></div>`;
+}
+async function addRow(e,t){ e.preventDefault(); const name=e.target.name.value.trim(); if(!name) return; try{ await DB.insert(t,{name}); await reload(); render(); toast("Added"); }catch(err){ toast(err.message,1); } }
+async function renameRow(t,id){ const r=S.d[t].find(x=>x.id===id); const n=prompt("New name", r.name); if(!n||n.trim()===r.name) return; try{ await DB.update(t,id,{name:n.trim()}); await reload(); render(); }catch(e){ toast(e.message,1); } }
+async function delRow(t,id){ if(!confirm("Delete this? This can't be undone.")) return; try{ await DB.remove(t,id); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
+async function addBom(e){ e.preventDefault(); const f=e.target; const fi=+f.f.value, mi=+f.m.value; if(fi===mi) return toast("An item can't be its own material",1);
+  if(S.d.bom.some(b=>b.finished_item_id===fi&&b.material_item_id===mi)) return toast("That line already exists",1);
+  try{ await DB.insert("bom",{finished_item_id:fi,material_item_id:mi,qty_per_unit:num(f.q.value)}); await reload(); render(); toast("BOM line added"); }catch(err){ toast(err.message,1); } }
+function editVendor(id){ const v=id?S.d.vendors.find(x=>x.id===id):{}; const m=modal(`<h2>${id?"Edit":"Add"} vendor</h2><form class="form" id="vf">
+  <label class="wide">Vendor name<input name="name" required value="${esc(v.name||"")}"></label><label>Contact person<input name="contact" value="${esc(v.contact||"")}"></label>
+  <label>Phone<input name="phone" value="${esc(v.phone||"")}"></label><label>Email<input name="email" type="email" value="${esc(v.email||"")}"></label>
+  <label>Lead time (days)<input name="lead_days" type="number" min="0" value="${v.lead_days??""}"></label><label class="wide">Notes<input name="notes" value="${esc(v.notes||"")}"></label>
+  <div style="grid-column:1/-1" class="row"><button class="b">Save</button><button class="b2" type="button" onclick="this.closest('.modal').remove()">Cancel</button></div></form>`);
+  $("#vf",m).onsubmit=async e=>{ e.preventDefault(); const f=e.target; const rec={name:f.name.value.trim(),contact:f.contact.value.trim()||null,phone:f.phone.value.trim()||null,email:f.email.value.trim()||null,lead_days:f.lead_days.value?parseInt(f.lead_days.value):null,notes:f.notes.value.trim()||null};
+    try{ if(id) await DB.update("vendors",id,rec); else await DB.insert("vendors",rec); m.remove(); await reload(); render(); toast("Vendor saved"); }catch(err){ toast(err.message,1); } }; }
+
+// ---------------- CSV
+function csv(rows){ return rows.map(r=>r.map(v=>{ v=v==null?"":String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }).join(",")).join("\n"); }
+function download(name, text){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["﻿"+text],{type:"text/csv"})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); }
+function exportItems(){ const rows=[["sku","name","category","type","unit","vendor","unit_cost","sell_price","reorder_level","reorder_qty","stock","stock_value","status","sold","revenue","profit","last_sale"]];
+  Object.values(S.calc).forEach(i=>rows.push([i.sku,i.name,i.category,i.type,i.unit,vendName(i.vendor_id),i.unit_cost,i.sell_price,i.reorder_level,i.reorder_qty,i.stock,i.value.toFixed(2),i.status,i.sold,i.revenue.toFixed(2),i.profit.toFixed(2),i.last_sale||""]));
+  download(`items-${today()}.csv`, csv(rows)); }
+function exportTx(){ const rows=[["date","type","sku","item","location","to_location","qty","unit_price","discount","unit_cost","party","ref","reason","notes","entered_by"]];
+  [...S.d.transactions].sort((a,b)=>a.tx_date.localeCompare(b.tx_date)||a.id-b.id).forEach(t=>{ const it=itemById(t.item_id)||{}; rows.push([t.tx_date,t.type,it.sku,it.name,locName(t.location_id),t.to_location_id?locName(t.to_location_id):"",t.qty,t.unit_price,t.discount,t.unit_cost,t.party,t.ref,t.reason,t.notes,t.created_by]); });
+  download(`transactions-${today()}.csv`, csv(rows)); }
+function exportStockLoc(){ const rows=[["sku","item",...S.d.locations.map(l=>l.name),"total"]]; activeItems().forEach(i=>rows.push([i.sku,i.name,...S.d.locations.map(l=>i.loc[l.id]||0),i.stock])); download(`stock-by-location-${today()}.csv`, csv(rows)); }
+function templateCsv(){ download("items-template.csv", csv([["sku","name","category","type","unit","unit_cost","sell_price","reorder_level","reorder_qty","opening_qty"],["CH-001","Classic Salted Chips 52g","Chips","Product","Pcs","16","20","40","120","100"]])); }
+function parseCsv(text){ const rows=[]; let row=[],f="",q=false; text=text.replace(/^﻿/,"");
+  for(let i=0;i<text.length;i++){ const c=text[i]; if(q){ if(c==='"'){ if(text[i+1]==='"'){f+='"';i++;} else q=false; } else f+=c; }
+    else if(c==='"') q=true; else if(c===","){row.push(f);f="";} else if(c==="\n"||c==="\r"){ if(c==="\r"&&text[i+1]==="\n") i++; row.push(f); rows.push(row); row=[]; f=""; } else f+=c; }
+  if(f!==""||row.length){ row.push(f); rows.push(row); } return rows.filter(r=>r.some(x=>x.trim()!=="")); }
+async function importItems(){ const file=$("#csvf").files[0]; if(!file) return toast("Choose a CSV file",1);
+  const rows=parseCsv(await file.text()); if(rows.length<2) return toast("CSV has no data rows",1);
+  const h=rows[0].map(x=>x.trim().toLowerCase()); const ix=k=>h.indexOf(k); if(ix("sku")<0||ix("name")<0) return toast("CSV needs at least sku and name columns",1);
+  const g=(r,k)=>ix(k)>=0?(r[ix(k)]||"").trim():"";
+  const bySku={}; S.d.items.forEach(i=>bySku[i.sku.toLowerCase()]=i);
+  let added=0, updated=0, opening=[]; const loc=+$("#csvloc").value; const newRecs=[];
+  try{
+    for(const r of rows.slice(1)){ const sku=g(r,"sku"); if(!sku) continue; const rec={sku,name:g(r,"name")||sku};
+      for(const k of ["category","type","unit"]) if(g(r,k)) rec[k]=k==="type"?(/^mat/i.test(g(r,k))?"Material":"Product"):g(r,k);
+      for(const k of ["unit_cost","sell_price","reorder_level","reorder_qty"]) if(g(r,k)!=="") rec[k]=num(g(r,k));
+      const ex=bySku[sku.toLowerCase()]; const oq=num(g(r,"opening_qty"));
+      if(ex){ await DB.update("items",ex.id,rec); updated++; if(oq) opening.push({id:ex.id,q:oq}); }
+      else { newRecs.push({rec,oq}); } }
+    for(let i=0;i<newRecs.length;i+=500){ const chunk=newRecs.slice(i,i+500); const ins=await DB.insert("items",chunk.map(x=>x.rec)); added+=ins.length; ins.forEach((it,k)=>{ if(chunk[k].oq) opening.push({id:it.id,q:chunk[k].oq}); }); }
+    if(opening.length && loc){ const tx=opening.map(o=>({tx_date:today(),type:"adjustment",item_id:o.id,location_id:loc,qty:o.q,reason:"Opening stock",notes:"CSV import"})); for(let i=0;i<tx.length;i+=500) await DB.insert("transactions",tx.slice(i,i+500)); }
+    await reload(); render(); toast(`Imported: ${added} added, ${updated} updated${opening.length?`, opening stock for ${opening.length}`:""}`);
+  }catch(e){ await reload(); render(); toast("Import stopped: "+e.message,1); } }
+
+// ---------------- auth
+async function boot(){
+  if(LIVE){ sb=window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+    const {data}=await sb.auth.getSession(); if(!data.session) return showLogin(); S.user=data.session.user.email;
+    sb.auth.onAuthStateChange((ev,session)=>{ if(ev==="SIGNED_OUT"||!session){ S.user=null; showLogin(); } }); }
+  else { if(CFG.SUPABASE_URL && !window.supabase) toast("Couldn't load Supabase library — running in demo mode",1); S.user="Demo user"; }
+  try{ await DB.init(); await reload(); render(); }catch(e){ $("#app").innerHTML=`<main><div class="card"><h2>Couldn't load data</h2><p>${esc(e.message)}</p><p class="muted">Check that you ran <code>supabase-setup.sql</code> in the Supabase SQL editor, and that config.js has the right URL and key.</p><button class="b" onclick="location.reload()">Retry</button></div></main>`; }
+}
+function showLogin(){ $("#app").innerHTML=`<div class="login"><div class="card"><h2 style="font-size:18px">${esc(CFG.BUSINESS_NAME||"Inventory")} — sign in</h2>
+  <form onsubmit="login(event)"><input name="email" type="email" placeholder="Email" required autocomplete="username"><input name="pw" type="password" placeholder="Password" required autocomplete="current-password"><button class="b" style="width:100%">Sign in</button></form>
+  <p class="muted">Ask your admin to create your login.</p></div></div>`; }
+async function login(e){ e.preventDefault(); const f=e.target; const b=f.querySelector("button"); b.disabled=true;
+  const {data,error}=await sb.auth.signInWithPassword({email:f.email.value.trim(),password:f.pw.value}); b.disabled=false;
+  if(error) return toast(error.message==="Invalid login credentials"?"Wrong email or password":error.message,1);
+  S.user=data.user.email; try{ await reload(); render(); }catch(err){ toast(err.message,1); } }
+async function logout(){ await sb.auth.signOut(); location.reload(); }
+function resetDemo(){ if(confirm("Reset demo data back to the sample?")){ Local.reset(); location.reload(); } }
+
+// ---------------- demo seed
+function seedDemo(){
+  let seed=7; const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647; const ri=(a,b)=>a+Math.floor(rnd()*(b-a+1)); const pick=a=>a[Math.floor(rnd()*a.length)];
+  const d={locations:[],vendors:[],items:[],bom:[],transactions:[]}; let id=1;
+  ["Main Warehouse","Store 1","Store 2"].forEach((n,i)=>d.locations.push({id:i+1,name:n}));
+  [["Fresh Snacks Distributors","Ramesh K","98480 11111",3],["Cool Drinks Agency","Suresh P","98480 22222",2],["Sweet Treats Wholesale","Anita R","98480 33333",5],["PackRight Supplies","Imran S","98480 44444",7]].forEach((v,i)=>d.vendors.push({id:i+1,name:v[0],contact:v[1],phone:v[2],lead_days:v[3]}));
+  const I=[["CH-001","Classic Salted Chips 52g","Chips & Namkeen","Product",1,16,20,40,120],["CH-002","Masala Chips 52g","Chips & Namkeen","Product",1,16,20,40,120],["NM-001","Aloo Bhujia 150g","Chips & Namkeen","Product",1,32,40,20,60],["BS-001","Cream Biscuit 75g","Biscuits & Cookies","Product",1,8,10,50,150],["BS-002","Choco Chip Cookies 100g","Biscuits & Cookies","Product",3,24,30,30,90],["BV-001","Cola 250ml Can","Beverages","Product",2,32,40,48,144],["BV-002","Packaged Water 500ml","Beverages","Product",2,7,10,60,240],["BV-003","Mango Juice 200ml","Beverages","Product",2,16,20,36,108],["CC-001","Milk Chocolate Bar 40g","Chocolates","Product",3,35,45,30,90],["CC-002","Wafer Chocolate 37g","Chocolates","Product",3,16,20,30,90],["CB-001","Snack Combo Pack (Chips + Cola)","Combo Packs","Product",null,52,75,10,30],["PK-001","Combo Gift Box","Packaging","Material",4,4,0,50,200]];
+  I.forEach((x,i)=>d.items.push({id:i+1,sku:x[0],name:x[1],category:x[2],type:x[3],unit:x[0]==="CB-001"?"Pack":"Pcs",vendor_id:x[4],unit_cost:x[5],sell_price:x[6],reorder_level:x[7],reorder_qty:x[8],active:true}));
+  const sk=s=>d.items.find(i=>i.sku===s);
+  [["CH-001",1],["BV-001",1],["PK-001",1]].forEach((b,i)=>d.bom.push({id:i+1,finished_item_id:sk("CB-001").id,material_item_id:sk(b[0]).id,qty_per_unit:b[1]}));
+  const st={}; const K=(l,i)=>l+"_"+i; const S_=(l,i)=>st[K(l,i)]||0; const A=(l,i,q)=>st[K(l,i)]=S_(l,i)+q;
+  const Y=new Date().getFullYear(); const lastM=new Date().getMonth()+1; const lastD=new Date().getDate(); const ds=(m,dd)=>`${Y}-${String(m).padStart(2,"0")}-${String(Math.max(1,Math.min(dd,28,m===lastM?lastD:28))).padStart(2,"0")}`;
+  const T=r=>d.transactions.push({id:id++,created_by:"demo",discount:0,...r});
+  const buy={"BV-003":[1,5],"CC-002":[1,6],"BS-002":[1],"PK-001":[1]};
+  let po=1001, inv=5001;
+  for(let m=1;m<=lastM;m++){
+    for(const it of d.items){ if(it.sku==="CB-001") continue; if(!(buy[it.sku]||[1,5,9]).includes(m)) continue;
+      let q=it.sku==="PK-001"?150:pick([120,144]); if(["CH-001","BV-001"].includes(it.sku)) q+=36; if(["BV-003","CC-002"].includes(it.sku)) q=110; if(it.sku==="BS-002") q=240;
+      T({tx_date:ds(m,ri(2,6)),type:"purchase",item_id:it.id,location_id:1,qty:q,unit_cost:it.unit_cost,party:d.vendors.find(v=>v.id===it.vendor_id).name,ref:"PO-"+(po++)}); A(1,it.id,q); }
+    if([2,6,10].includes(m)){ const b=uuid(); const q=30; T({tx_date:ds(m,8),type:"production",item_id:sk("CB-001").id,location_id:1,qty:q,batch_id:b,ref:"BATCH-"+m});
+      d.bom.forEach(x=>{ T({tx_date:ds(m,8),type:"consume",item_id:x.material_item_id,location_id:1,qty:q*x.qty_per_unit,batch_id:b,notes:"For CB-001"}); A(1,x.material_item_id,-q*x.qty_per_unit); }); A(1,sk("CB-001").id,q); }
+    for(const s of [2,3]) for(const it of d.items){ if(it.type!=="Product") continue; const tgt=it.sku==="CB-001"?12:50; const q=Math.min(tgt-S_(s,it.id),S_(1,it.id)); if(q>=6){ T({tx_date:ds(m,ri(7,9)),type:"transfer",item_id:it.id,location_id:1,to_location_id:s,qty:q,notes:"Replenishment"}); A(1,it.id,-q); A(s,it.id,q);} }
+    for(const s of [2,3]){ const n=ri(9,13); for(let k=0;k<n;k++){ const it=pick(d.items.filter(i=>i.type==="Product")); const q=Math.min(it.sku==="CB-001"?ri(2,5):ri(4,18),S_(s,it.id)); if(q<=0) continue; A(s,it.id,-q);
+      T({tx_date:ds(m,ri(10,28)),type:"sale",item_id:it.id,location_id:s,qty:q,unit_price:it.sell_price,unit_cost:it.unit_cost,discount:pick([0,0,0,5,10]),party:pick(["Walk-in","Walk-in","Corporate - ABC Ltd","Cafe XYZ"]),ref:"INV-"+(inv++)}); } } }
+  return d;
+}
+boot();
+</script>
+</body>
+</html>
