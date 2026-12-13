@@ -7,7 +7,9 @@ Your team shares the same live data, and each person signs in with their own log
 sales, purchases, transfers, adjustments and production entries · bill of materials · stock by location ·
 history with filters · import items and opening stock from CSV · export to CSV.
 
-**Live demo** (sample data, saved only in your browser): https://hunny352.github.io/inventory-app/
+**Live app (Google Sheet):** https://hunny352.github.io/inventory-app/ — redirects to the Google Apps Script app.
+Data: Google Sheet *Inventory App Data* (owner hunnyt945@gmail.com). Apps Script project: *Inventory App* (standalone, `SHEET_ID` set in Code.gs).
+**Demo** (sample data, saved only in your browser): https://hunny352.github.io/inventory-app/?demo
 
 ## Choose where your team's data lives
 
