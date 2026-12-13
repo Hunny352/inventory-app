@@ -432,15 +432,29 @@ async function importItems(){ const file=$("#csvf").files[0]; if(!file) return t
 
 // ---------------- auth
 async function boot(){
-  if(LIVE){ sb=window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
-    const {data}=await sb.auth.getSession(); if(!data.session) return showLogin(); S.user=data.session.user.email;
+  if(LIVE){ const h=new URLSearchParams(location.hash.slice(1)); const linkType=h.get("type"); const linkErr=h.get("error_description");
+    sb=window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+    const {data}=await sb.auth.getSession();
+    if(location.hash) history.replaceState(null,"",location.pathname+location.search);
+    if(linkErr){ toast(linkErr.replace(/\+/g," ")+" — ask your admin for a new invite, or use Forgot password.",1); }
+    if(!data.session) return showLogin(); S.user=data.session.user.email;
+    if(linkType==="invite"||linkType==="recovery"||linkType==="signup") return showSetPassword(linkType);
     sb.auth.onAuthStateChange((ev,session)=>{ if(ev==="SIGNED_OUT"||!session){ S.user=null; showLogin(); } }); }
   else if(!IS_GAS){ if(CFG.SUPABASE_URL && !window.supabase) toast("Couldn't load Supabase library — running in demo mode",1); S.user="Demo user"; }
   try{ await DB.init(); await reload(); render(); }catch(e){ $("#app").innerHTML=`<main><div class="card"><h2>Couldn't load data</h2><p>${esc(e.message)}</p><p class="muted">${IS_GAS?"Check that this Google Sheet is shared with your Google account as an <b>Editor</b>, and that the owner ran <code>setup</code> in Apps Script.":"Check that you ran <code>supabase-setup.sql</code> in the Supabase SQL editor, and that config.js has the right URL and key."}</p><button class="b" onclick="location.reload()">Retry</button></div></main>`; }
 }
 function showLogin(){ $("#app").innerHTML=`<div class="login"><div class="card"><h2 style="font-size:18px">${esc(CFG.BUSINESS_NAME||"Inventory")} — sign in</h2>
   <form onsubmit="login(event)"><input name="email" type="email" placeholder="Email" required autocomplete="username"><input name="pw" type="password" placeholder="Password" required autocomplete="current-password"><button class="b" style="width:100%">Sign in</button></form>
-  <p class="muted">Ask your admin to create your login.</p></div></div>`; }
+  <p class="muted"><button class="lnk" onclick="forgotPw()">Forgot password?</button> · No login? Ask your admin to invite you.</p></div></div>`; }
+async function forgotPw(){ const email=await ask("Enter your email. We'll send you a link to set a new password.","Send link",""); if(!email) return;
+  const {error}=await sb.auth.resetPasswordForEmail(email.trim(),{redirectTo:location.origin+location.pathname});
+  toast(error?error.message:"If that email has a login, a reset link is on its way. Check spam too.", !!error); }
+function showSetPassword(kind){ $("#app").innerHTML=`<div class="login"><div class="card"><h2 style="font-size:18px">${kind==="recovery"?"Set a new password":"Welcome! Set your password"}</h2>
+  <p class="muted">Signed in as <b>${esc(S.user)}</b>. Choose a password (at least 8 characters) to use from now on.</p>
+  <form onsubmit="setPw(event)"><input name="pw" type="password" placeholder="New password" minlength="8" required autocomplete="new-password"><input name="pw2" type="password" placeholder="Repeat password" minlength="8" required autocomplete="new-password"><button class="b" style="width:100%">Save password</button></form></div></div>`; }
+async function setPw(e){ e.preventDefault(); const f=e.target; if(f.pw.value!==f.pw2.value) return toast("Passwords don't match",1);
+  const b=f.querySelector("button"); b.disabled=true; const {error}=await sb.auth.updateUser({password:f.pw.value}); b.disabled=false;
+  if(error) return toast(error.message,1); toast("Password saved"); try{ await reload(); render(); }catch(err){ toast(err.message,1); } }
 async function login(e){ e.preventDefault(); const f=e.target; const b=f.querySelector("button"); b.disabled=true;
   const {data,error}=await sb.auth.signInWithPassword({email:f.email.value.trim(),password:f.pw.value}); b.disabled=false;
   if(error) return toast(error.message==="Invalid login credentials"?"Wrong email or password":error.message,1);
