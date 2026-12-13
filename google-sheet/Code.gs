@@ -12,6 +12,10 @@
 // The app page is loaded from GitHub so updates arrive automatically.
 var APP_URL = 'https://hunny352.github.io/inventory-app/index.html';
 
+// For a standalone script: the ID of your Google Sheet (from its URL /d/<ID>/edit).
+// Leave empty if this script was opened from the Sheet (Extensions → Apps Script).
+var SHEET_ID = '';
+
 var TABLES = {
   locations:    { tab: 'Locations',    cols: ['id','name','created_at'] },
   vendors:      { tab: 'Vendors',      cols: ['id','name','contact','phone','email','lead_days','notes','created_at'] },
@@ -46,7 +50,9 @@ function doGet() {
 // Run once from the Apps Script editor (select "setup" → Run) to create the tabs.
 function setup() {
   ensureSetup_();
-  SpreadsheetApp.getActiveSpreadsheet().toast('Inventory tabs are ready. Now Deploy → New deployment → Web app.');
+  var sh1 = ss_().getSheetByName('Sheet1');
+  if (sh1 && sh1.getLastRow() === 0 && ss_().getSheets().length > 1) ss_().deleteSheet(sh1);   // remove the empty default tab
+  Logger.log('Inventory tabs are ready in "' + ss_().getName() + '". Now Deploy → New deployment → Web app.');
 }
 
 // ---------------------------------------------------------------- API (called by the app)
@@ -81,6 +87,7 @@ function load_() {
 
 // ---------------------------------------------------------------- sheet helpers
 function ss_() {
+  if (SHEET_ID) return SpreadsheetApp.openById(SHEET_ID);
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('SHEET_ID');
   if (id) return SpreadsheetApp.openById(id);
