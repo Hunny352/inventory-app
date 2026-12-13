@@ -5,8 +5,8 @@
 //  your team. Supabase → Project Settings → API.
 // ---------------------------------------------------------------
 window.APP_CONFIG = {
-  SUPABASE_URL: "",        // e.g. "https://abcdxyz.supabase.co"
-  SUPABASE_ANON_KEY: "",   // the "anon" / "publishable" key (safe to publish; RLS protects data)
+  SUPABASE_URL: "https://gchloabctmzsxrjdtlxh.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_7lmrr9t7mZx1C36CcK0vWQ_wSEAyuUU",   // publishable key: safe to publish, RLS protects data
   BUSINESS_NAME: "My Business",
   CURRENCY: "₹"
 };
