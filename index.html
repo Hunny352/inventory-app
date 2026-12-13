@@ -74,8 +74,10 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 "use strict";
 const CFG = window.APP_CONFIG || {};
-const CUR = CFG.CURRENCY || "₹";
-const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+let CUR = CFG.CURRENCY || "₹";
+const IS_GAS = !!(window.google && google.script && google.script.run);          // running inside Google Apps Script (Google Sheet mode)
+const LIVE = !IS_GAS && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);  // Supabase mode
+const MODE = IS_GAS ? "gsheet" : LIVE ? "supabase" : "demo";
 const TABLES = ["locations","vendors","items","bom","transactions"];
 const TYPES = {purchase:"Purchase",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
 const REASONS = ["Damaged","Expired","Lost / Theft","Stock count correction","Sample / Free","Customer return"];
@@ -127,11 +129,19 @@ function friendly(e){ const m=e.message||String(e);
   if(e.code==="23514") return new Error("Check the values: quantity must be more than 0 (only adjustments can be negative) and a transfer needs two different locations.");
   if(/JWT|auth/i.test(m)) return new Error("Session expired — please sign in again.");
   return new Error(m); }
-const DB = LIVE ? Remote : Local;
+function gas(req){ return new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(e=>rej(new Error(String((e&&e.message)||e).replace(/^(Exception|Error):\s*/,"")))).api(req)); }
+const Gas = {
+  async init(){},
+  async loadAll(){ const r=await gas({op:"load"}); S.user=r.user; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; } return r.data; },
+  insert:(t,rows)=>gas({op:"insert",table:t,rows:[].concat(rows)}),
+  update:(t,id,patch)=>gas({op:"update",table:t,id,patch}),
+  remove:(t,ids)=>gas({op:"remove",table:t,ids:[].concat(ids)})
+};
+const DB = IS_GAS ? Gas : LIVE ? Remote : Local;
 
 // ---------------- state
 const S = { tab:"dash", user:null, d:{locations:[],vendors:[],items:[],bom:[],transactions:[]}, year:new Date().getFullYear(), loc:null, entryType:"sale" };
-async function reload(){ const res=await Promise.all(TABLES.map(t=>DB.all(t))); TABLES.forEach((t,i)=>S.d[t]=res[i]); compute(); }
+async function reload(){ if(DB.loadAll){ const d=await DB.loadAll(); TABLES.forEach(t=>S.d[t]=d[t]||[]); } else { const res=await Promise.all(TABLES.map(t=>DB.all(t))); TABLES.forEach((t,i)=>S.d[t]=res[i]); } compute(); }
 
 function compute(){
   const {items,transactions}=S.d;
@@ -163,7 +173,7 @@ const TABS=[["dash","Dashboard"],["entry","+ New Entry"],["items","Items"],["loc
 function shell(inner){
   return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}</span>`:""}${LIVE?`<button onclick="logout()">Sign out</button>`:""}</header>
   <nav>${TABS.map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}</nav>
-  <main>${LIVE?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main>`;
+  <main>${MODE!=="demo"?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> (Supabase) or use the Google Sheet version to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main>`;
 }
 function go(tab){ S.tab=tab; render(); window.scrollTo(0,0); }
 function render(){ const v={dash:vDash,entry:vEntry,items:vItems,locs:vLocs,hist:vHist,setup:vSetup}[S.tab]; $("#app").innerHTML=shell(v()); after[S.tab]&&after[S.tab](); }
@@ -265,7 +275,7 @@ async function saveEntry(e){ e.preventDefault(); const f=e.target, t=S.entryType
   const short=[]; if(["sale","transfer"].includes(t) && (it.loc[loc]||0)<q) short.push(`${it.name}: only ${fmtN(it.loc[loc]||0)} at ${locName(loc)}`);
   if(t==="adjustment" && (it.loc[loc]||0)+q<0) short.push(`${it.name}: only ${fmtN(it.loc[loc]||0)} at ${locName(loc)}`);
   rows.filter(r=>r.type==="consume").forEach(r=>{ const m=itemById(r.item_id); if((m.loc[loc]||0)<r.qty) short.push(`${m.name}: need ${fmtN(r.qty)}, have ${fmtN(m.loc[loc]||0)}`); });
-  if(short.length && !confirm("Stock will go below zero:\n\n"+short.join("\n")+"\n\nSave anyway?")) return;
+  if(short.length && !(await ask("Stock will go below zero:\n\n"+short.join("\n")+"\n\nSave anyway?","Save anyway"))) return;
   btn.disabled=true;
   try{ await DB.insert("transactions", rows);
     if(t==="purchase" && g("upd_cost") && rec.unit_cost>0 && rec.unit_cost!==num(it.unit_cost)) await DB.update("items", it.id, {unit_cost:rec.unit_cost});
@@ -280,7 +290,7 @@ function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
 function recentList(n){ const r=[...S.d.transactions].filter(t=>t.type!=="consume").sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
   return `<div class="card"><h2>Last ${n} entries</h2><div class="tw"><table><tr><th>Date</th><th>Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr>${r.map(t=>txRow(t,true)).join("")}</table></div></div>`; }
 async function delTx(id){ const t=S.d.transactions.find(x=>x.id===id); if(!t) return; const it=itemById(t.item_id);
-  if(!confirm(`Delete this ${TYPES[t.type].toLowerCase()} of ${fmtN(t.qty)} × ${it?it.name:""} (${fmtD(t.tx_date)})?${t.batch_id?"\n\nThe materials used for this batch will be put back too.":""}\n\nThis can't be undone.`)) return;
+  if(!(await ask(`Delete this ${TYPES[t.type].toLowerCase()} of ${fmtN(t.qty)} × ${it?it.name:""} (${fmtD(t.tx_date)})?${t.batch_id?"\n\nThe materials used for this batch will be put back too.":""}\n\nThis can't be undone.`,"Delete"))) return;
   try{ const ids = t.batch_id ? S.d.transactions.filter(x=>x.batch_id===t.batch_id).map(x=>x.id) : [id]; await DB.remove("transactions", ids); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
 
 // ---------------- items
@@ -294,6 +304,10 @@ function vItems(){
   ${list.map(i=>`<tr style="cursor:pointer" onclick="editItem(${i.id})"><td>${esc(i.sku)}</td><td><b>${esc(i.name)}</b>${i.type==="Material"?' <span class="muted">(material)</span>':""}${i.active===false?' <span class="muted">(inactive)</span>':""}</td><td>${esc(i.category||"")}</td><td class="n">${fmtM2(i.unit_cost)}</td><td class="n">${i.type==="Material"?"":fmtM2(i.sell_price)}</td><td class="n"><b>${fmtN(i.stock)}</b> ${esc(i.unit||"")}</td><td class="n">${fmtN(i.reorder_level)}</td><td class="n">${fmtM(i.value)}</td><td>${pill(i.status)}</td><td class="n">${fmtN(i.sold)}</td><td class="n">${fmtM(i.revenue)}</td><td class="n">${i.revenue?(i.margin*100).toFixed(1)+"%":""}</td><td>${fmtD(i.last_sale)}</td></tr>`).join("")||`<tr><td colspan="13" class="muted">No items.</td></tr>`}
   </table></div><p class="muted">${list.length} items · click a row to edit · all-time sales figures</p></div>`;
 }
+function ask(msg, okLabel, input){ return new Promise(res=>{ const isIn=input!==undefined;
+  const m=modal(`<p style="white-space:pre-wrap;margin-top:0">${esc(msg)}</p>${isIn?`<input id="askin" style="width:100%" value="${esc(input)}">`:""}<div class="row" style="margin-top:14px"><button class="b" id="aok">${esc(okLabel||"OK")}</button><button class="b2" id="acn">Cancel</button></div>`);
+  const done=v=>{ m.remove(); res(v); }; $("#aok",m).onclick=()=>done(isIn?$("#askin",m).value:true); $("#acn",m).onclick=()=>done(isIn?null:false);
+  m.onclick=e=>{ if(e.target===m) done(isIn?null:false); }; setTimeout(()=>{ const f=$(isIn?"#askin":"#aok",m); f&&f.focus(); },0); }); }
 function modal(html){ const m=document.createElement("div"); m.className="modal"; m.innerHTML=`<div class="card">${html}</div>`; m.onclick=e=>{ if(e.target===m) m.remove(); }; document.body.appendChild(m); return m; }
 function editItem(id){ const i=id?S.d.items.find(x=>x.id===id):{type:"Product",unit:"Pcs",active:true}; const c=id?itemById(id):null;
   const cats=[...new Set(S.d.items.map(x=>x.category).filter(Boolean))];
@@ -314,7 +328,7 @@ function editItem(id){ const i=id?S.d.items.find(x=>x.id===id):{type:"Product",u
   $("#itf",m).onsubmit=async e=>{ e.preventDefault(); const f=e.target; const rec={sku:f.sku.value.trim(),name:f.name.value.trim(),category:f.category.value.trim()||null,type:f.type.value,unit:f.unit.value.trim()||"Pcs",vendor_id:f.vendor_id.value?+f.vendor_id.value:null,unit_cost:num(f.unit_cost.value),sell_price:num(f.sell_price.value),reorder_level:num(f.reorder_level.value),reorder_qty:num(f.reorder_qty.value),active:!!f.active.value};
     try{ if(id) await DB.update("items",id,rec); else await DB.insert("items",rec); m.remove(); await reload(); render(); toast("Item saved"); }catch(err){ toast(err.message,1); } };
 }
-async function delItem(id){ if(!confirm("Delete this item permanently? (Only possible if it has no transactions.)")) return; try{ await DB.remove("items",id); document.querySelector(".modal")?.remove(); await reload(); render(); toast("Item deleted"); }catch(e){ toast(e.message,1); } }
+async function delItem(id){ if(!(await ask("Delete this item permanently? (Only possible if it has no transactions.)","Delete"))) return; try{ await DB.remove("items",id); document.querySelector(".modal")?.remove(); await reload(); render(); toast("Item deleted"); }catch(e){ toast(e.message,1); } }
 
 // ---------------- stock by location
 function vLocs(){
@@ -361,11 +375,12 @@ function vSetup(){
   <div class="card"><h2>Import items from CSV</h2><p class="muted">Columns (header row required): <code>sku,name,category,type,unit,unit_cost,sell_price,reorder_level,reorder_qty</code>. Existing SKUs are updated; new ones are added.</p>
     <div class="row"><input type="file" id="csvf" accept=".csv,text/csv"><button class="b" onclick="importItems()">Import</button><button class="b2" onclick="templateCsv()">Download template</button></div>
     <div class="row"><b>Opening stock:</b> <span class="muted">to load your current stock, add an <code>opening_qty</code> column and choose the location:</span> <select id="csvloc">${locOptions(null)}</select></div></div>
+  ${IS_GAS?`<div class="card"><h2>Google Sheet</h2><p class="muted">All entries are saved in your Google Sheet tabs (Items, Transactions…). Refresh the <b>Stock Report</b> tab to see current stock by location inside the Sheet.</p><button class="b" onclick="sheetReport(this)">Update Stock Report tab</button></div>`:""}
   <div class="card"><h2>Backup</h2><div class="row"><button class="b2" onclick="exportItems()">Items + stock (CSV)</button><button class="b2" onclick="exportTx()">All transactions (CSV)</button><button class="b2" onclick="exportStockLoc()">Stock by location (CSV)</button></div></div>`;
 }
 async function addRow(e,t){ e.preventDefault(); const name=e.target.name.value.trim(); if(!name) return; try{ await DB.insert(t,{name}); await reload(); render(); toast("Added"); }catch(err){ toast(err.message,1); } }
-async function renameRow(t,id){ const r=S.d[t].find(x=>x.id===id); const n=prompt("New name", r.name); if(!n||n.trim()===r.name) return; try{ await DB.update(t,id,{name:n.trim()}); await reload(); render(); }catch(e){ toast(e.message,1); } }
-async function delRow(t,id){ if(!confirm("Delete this? This can't be undone.")) return; try{ await DB.remove(t,id); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
+async function renameRow(t,id){ const r=S.d[t].find(x=>x.id===id); const n=await ask("New name","Save",r.name); if(!n||n.trim()===r.name) return; try{ await DB.update(t,id,{name:n.trim()}); await reload(); render(); }catch(e){ toast(e.message,1); } }
+async function delRow(t,id){ if(!(await ask("Delete this? This can't be undone.","Delete"))) return; try{ await DB.remove(t,id); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
 async function addBom(e){ e.preventDefault(); const f=e.target; const fi=+f.f.value, mi=+f.m.value; if(fi===mi) return toast("An item can't be its own material",1);
   if(S.d.bom.some(b=>b.finished_item_id===fi&&b.material_item_id===mi)) return toast("That line already exists",1);
   try{ await DB.insert("bom",{finished_item_id:fi,material_item_id:mi,qty_per_unit:num(f.q.value)}); await reload(); render(); toast("BOM line added"); }catch(err){ toast(err.message,1); } }
@@ -387,6 +402,11 @@ function exportTx(){ const rows=[["date","type","sku","item","location","to_loca
   [...S.d.transactions].sort((a,b)=>a.tx_date.localeCompare(b.tx_date)||a.id-b.id).forEach(t=>{ const it=itemById(t.item_id)||{}; rows.push([t.tx_date,t.type,it.sku,it.name,locName(t.location_id),t.to_location_id?locName(t.to_location_id):"",t.qty,t.unit_price,t.discount,t.unit_cost,t.party,t.ref,t.reason,t.notes,t.created_by]); });
   download(`transactions-${today()}.csv`, csv(rows)); }
 function exportStockLoc(){ const rows=[["sku","item",...S.d.locations.map(l=>l.name),"total"]]; activeItems().forEach(i=>rows.push([i.sku,i.name,...S.d.locations.map(l=>i.loc[l.id]||0),i.stock])); download(`stock-by-location-${today()}.csv`, csv(rows)); }
+async function sheetReport(btn){ btn.disabled=true;
+  const rows=[["SKU","Item","Category","Status",...S.d.locations.map(l=>l.name),"Total stock","Unit cost","Stock value","Reorder level","Sold (all time)","Revenue (all time)"]];
+  activeItems().forEach(i=>rows.push([i.sku,i.name,i.category||"",i.status,...S.d.locations.map(l=>i.loc[l.id]||0),i.stock,num(i.unit_cost),Math.round(i.value*100)/100,num(i.reorder_level),i.sold,Math.round(i.revenue*100)/100]));
+  rows.push([]); rows.push(["Updated "+new Date().toLocaleString("en-IN")+" by "+(S.user||"")]);
+  try{ await gas({op:"report",rows}); toast("Stock Report tab updated"); }catch(e){ toast(e.message,1); } btn.disabled=false; }
 function templateCsv(){ download("items-template.csv", csv([["sku","name","category","type","unit","unit_cost","sell_price","reorder_level","reorder_qty","opening_qty"],["CH-001","Classic Salted Chips 52g","Chips","Product","Pcs","16","20","40","120","100"]])); }
 function parseCsv(text){ const rows=[]; let row=[],f="",q=false; text=text.replace(/^﻿/,"");
   for(let i=0;i<text.length;i++){ const c=text[i]; if(q){ if(c==='"'){ if(text[i+1]==='"'){f+='"';i++;} else q=false; } else f+=c; }
@@ -415,8 +435,8 @@ async function boot(){
   if(LIVE){ sb=window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
     const {data}=await sb.auth.getSession(); if(!data.session) return showLogin(); S.user=data.session.user.email;
     sb.auth.onAuthStateChange((ev,session)=>{ if(ev==="SIGNED_OUT"||!session){ S.user=null; showLogin(); } }); }
-  else { if(CFG.SUPABASE_URL && !window.supabase) toast("Couldn't load Supabase library — running in demo mode",1); S.user="Demo user"; }
-  try{ await DB.init(); await reload(); render(); }catch(e){ $("#app").innerHTML=`<main><div class="card"><h2>Couldn't load data</h2><p>${esc(e.message)}</p><p class="muted">Check that you ran <code>supabase-setup.sql</code> in the Supabase SQL editor, and that config.js has the right URL and key.</p><button class="b" onclick="location.reload()">Retry</button></div></main>`; }
+  else if(!IS_GAS){ if(CFG.SUPABASE_URL && !window.supabase) toast("Couldn't load Supabase library — running in demo mode",1); S.user="Demo user"; }
+  try{ await DB.init(); await reload(); render(); }catch(e){ $("#app").innerHTML=`<main><div class="card"><h2>Couldn't load data</h2><p>${esc(e.message)}</p><p class="muted">${IS_GAS?"Check that this Google Sheet is shared with your Google account as an <b>Editor</b>, and that the owner ran <code>setup</code> in Apps Script.":"Check that you ran <code>supabase-setup.sql</code> in the Supabase SQL editor, and that config.js has the right URL and key."}</p><button class="b" onclick="location.reload()">Retry</button></div></main>`; }
 }
 function showLogin(){ $("#app").innerHTML=`<div class="login"><div class="card"><h2 style="font-size:18px">${esc(CFG.BUSINESS_NAME||"Inventory")} — sign in</h2>
   <form onsubmit="login(event)"><input name="email" type="email" placeholder="Email" required autocomplete="username"><input name="pw" type="password" placeholder="Password" required autocomplete="current-password"><button class="b" style="width:100%">Sign in</button></form>
@@ -426,7 +446,7 @@ async function login(e){ e.preventDefault(); const f=e.target; const b=f.querySe
   if(error) return toast(error.message==="Invalid login credentials"?"Wrong email or password":error.message,1);
   S.user=data.user.email; try{ await reload(); render(); }catch(err){ toast(err.message,1); } }
 async function logout(){ await sb.auth.signOut(); location.reload(); }
-function resetDemo(){ if(confirm("Reset demo data back to the sample?")){ Local.reset(); location.reload(); } }
+async function resetDemo(){ if(await ask("Reset demo data back to the sample?","Reset")){ Local.reset(); location.reload(); } }
 
 // ---------------- demo seed
 function seedDemo(){

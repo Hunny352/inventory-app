@@ -7,67 +7,75 @@ Your team shares the same live data, and each person signs in with their own log
 sales, purchases, transfers, adjustments and production entries · bill of materials · stock by location ·
 history with filters · import items and opening stock from CSV · export to CSV.
 
-**What it runs on (all free):**
-- **GitHub Pages** hosts the app.
-- **Supabase** stores the shared database and handles team logins.
+**Live demo** (sample data, saved only in your browser): https://hunny352.github.io/inventory-app/
 
-If `config.js` is left empty, the app runs in **demo mode** with sample data that is saved only in your browser.
+## Choose where your team's data lives
+
+| | **A. Google Sheet** | **B. Supabase** |
+|---|---|---|
+| Data stored in | A Google Sheet you own: one tab per table | A free Postgres database |
+| Login | Each person's own Google account | An email and password you create for each person |
+| Who can use it | Everyone you share the Sheet with as an **Editor** | Users you add in Supabase |
+| App link | `script.google.com/…` | `hunny352.github.io/inventory-app` |
+| Speed per save | About 1–3 seconds | Under 1 second |
+| Best for | Teams that live in Google Sheets, up to tens of thousands of entries | Larger data, faster use |
 
 ---
 
-## Step 1 — Put the app on GitHub (about 5 minutes)
+## Option A — Google Sheet (about 10 minutes)
 
-1. Sign in at [github.com](https://github.com). Click **+** (top right), then **New repository**.
-   Name it `inventory-app`, choose **Public**, and click **Create repository**.
-   *(GitHub Pages is free for public repos. The code is public, but your data is not: it lives in Supabase behind logins.)*
-2. On the new repo page, click **uploading an existing file**. Drag in every file from this folder
-   (`index.html`, `config.js`, `manifest.json`, `icon.svg`, `supabase-setup.sql`, `README.md`), then click **Commit changes**.
-3. Go to **Settings → Pages**. Under *Branch*, choose **main** and **/ (root)**, then click **Save**.
-4. Wait 1–2 minutes. Your app will be live at `https://YOUR-USERNAME.github.io/inventory-app/`
-   in demo mode.
+1. **Create the Sheet.** Go to [sheets.new](https://sheets.new) and name it, for example *Inventory – Vendiman Hyderabad*.
+2. **Add the script.** In the Sheet, open **Extensions → Apps Script**. Delete everything in `Code.gs`,
+   paste in the whole of [`google-sheet/Code.gs`](google-sheet/Code.gs) from this repo, and click 💾 **Save**.
+3. **Create the tabs.** In the function dropdown at the top, choose **setup** and click **▶ Run**.
+   - Google asks you to authorize the script. Click **Review permissions** and pick your account.
+   - You'll see "Google hasn't verified this app". That's normal for your own script: click **Advanced → Go to … (unsafe) → Allow**.
+   - Back in the Sheet, you'll now see these tabs: Locations, Vendors, Items, BOM, Transactions and Settings.
+4. **Publish it as an app.** In Apps Script, click **Deploy → New deployment → ⚙ Select type → Web app** and set:
+   - **Execute as:** *User accessing the web app*
+   - **Who has access:** *Anyone with Google account*
 
-## Step 2 — Create the shared database (about 10 minutes)
+   Click **Deploy**, then copy the **Web app URL**. That URL is your app link: bookmark it and share it with your team.
+5. **Add your team.** Share the Google Sheet (the **Share** button) with each person's Gmail as an **Editor**.
+   Only people the Sheet is shared with can open the app. The first time, each person also sees the
+   "unverified app" screen and clicks **Advanced → Go to … → Allow**.
+6. **Optional:** in the **Settings** tab, change *Business name* and *Currency*.
+
+**Good to know (Google Sheet mode)**
+- Make entries through the app. You can read, filter and pivot the tabs freely, but don't edit or reorder the `id` columns.
+- **Setup → Update Stock Report tab** writes current stock by location into a *Stock Report* tab in the Sheet.
+- The app's page is loaded from this GitHub repo, so improvements reach you within about 10 minutes, with no need to redeploy.
+  You only redeploy (**Deploy → Manage deployments → Edit → New version**) if `Code.gs` itself changes.
+
+---
+
+## Option B — Supabase (about 10 minutes)
 
 1. Sign up at [supabase.com](https://supabase.com), then click **New project**. Choose any name, set a strong database password, and pick the **Mumbai** region.
-2. When the project is ready, open **SQL Editor → New query**. Paste the whole of `supabase-setup.sql` and click **Run**.
-   You should see "Success".
-3. Turn off public sign-ups so that only people you add can log in:
-   **Authentication → Sign In / Providers → Email**, turn off **Allow new users to sign up**, then save.
-4. Add your team: go to **Authentication → Users → Add user → Create new user**.
-   Enter each person's email and a password, and tick **Auto Confirm User**.
-5. Copy your project's keys from **Project Settings → API** (or **Connect**). You need the
-   **Project URL** and the **anon / publishable key**. Never use the `service_role` / secret key here.
+2. Open **SQL Editor → New query**, paste the whole of `supabase-setup.sql`, and click **Run**.
+3. Turn off public sign-ups: **Authentication → Sign In / Providers → Email** → turn off **Allow new users to sign up**.
+4. Add your team: **Authentication → Users → Add user → Create new user**. Enter each person's email and a password, and tick **Auto Confirm User**.
+5. Copy the **Project URL** and the **anon / publishable key** from **Project Settings → API**. Never use the `service_role` / secret key.
+6. In this repo, edit `config.js` and paste both values (plus your business name), then commit.
+   After about a minute, https://hunny352.github.io/inventory-app/ shows a sign-in screen.
 
-## Step 3 — Connect the app to the database
-
-1. In GitHub, open `config.js` and click the ✏️ pencil icon to edit it.
-2. Paste the URL and key between the quotes, and change the business name:
-   ```js
-   SUPABASE_URL: "https://abcdxyz.supabase.co",
-   SUPABASE_ANON_KEY: "eyJhbGciOi...",
-   BUSINESS_NAME: "Vendiman Hyderabad",
-   ```
-3. Click **Commit changes**. After a minute, refresh the app. It will now show a sign-in screen.
-
-## Step 4 — Start using it
-
-1. **Setup:** add your locations (warehouse, stores, sites) and your vendors.
-2. **Items:** add items one at a time, or go to **Setup → Import items from CSV** to bring in hundreds at once.
-   Click **Download template** to get the right columns. If you add an `opening_qty` column, the import also loads your current stock.
-3. **+ New Entry:** log sales, purchases, transfers, adjustments and production. Stock updates as soon as you save.
-
-**Tip:** on a phone, open the app in Chrome and choose **⋮ → Add to Home screen**. It then opens like a normal app.
+The anon key is safe to publish: row-level security in `supabase-setup.sql` allows only signed-in users.
 
 ---
 
-## Good to know
-- **Security:** the anon key in `config.js` can't read or change anything without a login.
-  Row-level security in `supabase-setup.sql` allows only signed-in team members.
-  Every entry records the email of the person who made it.
-- **Deleting:** an item that has transactions can't be deleted; mark it *inactive* instead.
-  Deleting a production entry also puts back the materials it used.
-- **Backup:** use **Setup → Backup** to download CSVs regularly.
-- **Free-plan limits:** Supabase's free plan pauses a project after about a week with no activity.
-  Daily use keeps it awake, and a paused project can be resumed from the dashboard.
-- **Size:** the app loads all data into the browser. It stays fast up to roughly 50,000 transactions.
-  Beyond that, the app should be updated to calculate stock inside the database.
+## Using the app
+1. **Setup:** add your locations (warehouse, stores, sites) and your vendors.
+2. **Items:** add items one at a time, or use **Setup → Import items from CSV** for hundreds at once.
+   Click **Download template** for the right columns. An `opening_qty` column loads your current stock.
+3. **+ New Entry:** log sales, purchases, transfers, adjustments and production. Stock updates as soon as you save.
+
+- An item that has transactions can't be deleted; mark it *inactive* instead. Deleting a production entry also puts back the materials it used.
+- Every entry records the email of the person who made it.
+- **On a phone:** open the app link in Chrome and choose **⋮ → Add to Home screen**.
+- The app loads all data into the browser and stays fast up to roughly 50,000 transactions.
+
+## Files
+- `index.html` — the app, used by all three modes (demo, Google Sheet and Supabase)
+- `config.js` — Supabase settings; leave empty for demo or Google Sheet mode
+- `google-sheet/Code.gs` — Google Apps Script backend
+- `supabase-setup.sql` — Supabase database setup
