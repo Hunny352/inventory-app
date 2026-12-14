@@ -26,7 +26,7 @@ var TABLES = {
 var NUM_COLS = ['id','lead_days','vendor_id','unit_cost','sell_price','reorder_level','reorder_qty','finished_item_id','material_item_id','qty_per_unit','item_id','location_id','to_location_id','qty','unit_price','discount'];
 var BOOL_COLS = ['active'];
 var UNIQUE = { items: 'sku', locations: 'name', vendors: 'name' };
-var TX_TYPES = ['purchase','dc','bom','sale','adjustment','transfer','production','consume'];
+var TX_TYPES = ['purchase','dc','bom','sret','pret','sale','adjustment','transfer','production','consume'];
 
 // ---------------------------------------------------------------- web app
 function doGet() {
@@ -68,6 +68,7 @@ function api(req) {
       case 'update': update_(req.table, req.id, req.patch || {}); return true;
       case 'remove': remove_(req.table, req.ids || []); return true;
       case 'report': writeReport_(req.rows || []); return true;
+      case 'company': writeCompany_(req.values || {}); return true;
       default: throw new Error('Unknown operation');
     }
   } finally {
@@ -206,7 +207,7 @@ function load_() {
   Object.keys(TABLES).forEach(function (t) { data[t] = readTable_(t).rows; });
   return {
     user: CURRENT_USER || Session.getActiveUser().getEmail() || 'Signed in',
-    settings: { BUSINESS_NAME: getSetting_('Business name'), CURRENCY: getSetting_('Currency') },
+    settings: { BUSINESS_NAME: getSetting_('Business name'), CURRENCY: getSetting_('Currency'), COMPANY: readCompany_() },
     data: data
   };
 }
@@ -250,6 +251,32 @@ function ensureSetup_() {
   if (loc.getLastRow() < 2) {
     writeRows_(loc, 'locations', [{ id: 1, name: 'Main Warehouse', created_at: new Date().toISOString() }], 2);
   }
+}
+
+// Company details printed on PDFs (Settings tab rows). Admin edits them in the app: Setup → Company details.
+var COMPANY_KEYS = { name: 'Business name', address: 'Address', gstin: 'GSTIN', phone: 'Phone', email: 'Email' };
+function settingsRows_() {
+  var st = ss_().getSheetByName('Settings'), last = st.getLastRow();
+  return { st: st, vals: last >= 2 ? st.getRange(2, 1, last - 1, 2).getDisplayValues() : [] };
+}
+function readCompany_() {
+  var r = settingsRows_(), out = {};
+  Object.keys(COMPANY_KEYS).forEach(function (k) {
+    out[k] = '';
+    r.vals.forEach(function (row) { if (String(row[0]).trim() === COMPANY_KEYS[k]) out[k] = String(row[1]); });
+  });
+  return out;
+}
+function writeCompany_(values) {
+  var r = settingsRows_();
+  Object.keys(COMPANY_KEYS).forEach(function (k) {
+    if (!(k in values)) return;
+    var v = String(values[k] == null ? '' : values[k]).slice(0, 500), found = -1;
+    r.vals.forEach(function (row, i) { if (String(row[0]).trim() === COMPANY_KEYS[k]) found = i; });
+    var cell = found >= 0 ? r.st.getRange(found + 2, 2) : null;
+    if (!cell) { var last = r.st.getLastRow() + 1; r.st.getRange(last, 1).setValue(COMPANY_KEYS[k]); cell = r.st.getRange(last, 2); r.vals.push([COMPANY_KEYS[k], v]); }
+    cell.setNumberFormat('@'); cell.setValue(v);
+  });
 }
 
 function getSetting_(key) {
@@ -392,7 +419,7 @@ function insert_(t, rows) {
 }
 
 // Auto document numbers: DC-0001…, BOM-0001… (one number per saved document / batch).
-var DOC_PREFIX = { dc: 'DC-', bom: 'BOM-' };
+var DOC_PREFIX = { dc: 'DC-', bom: 'BOM-', sret: 'SR-', pret: 'PR-' };
 function assignDocNumbers_(recs, existing) {
   var max = {};
   Object.keys(DOC_PREFIX).forEach(function (type) {

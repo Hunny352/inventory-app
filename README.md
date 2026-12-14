@@ -74,10 +74,13 @@ The anon key is safe to publish: row-level security in `supabase-setup.sql` allo
 2. **Items:** add items one at a time, or use **Setup → Import items from CSV** for hundreds at once.
    Click **Download template** for the right columns. An `opening_qty` column loads your current stock.
 3. **+ New Entry:**
-   - **Delivery Challan** — material going out to a client / site: warehouse, client, date (DC no. is automatic: DC-0001, DC-0002…), then add items + qty → Save. **Stock goes down.** Can copy items from a BOM Requisition.
-   - **BOM Requisition** — material required for a client / project (BOM no. automatic: BOM-0001…). **Request only — stock does not change.**
-   - **Purchase** — one supplier invoice: vendor, invoice no., date, warehouse, items with qty + rate → Save. **Stock goes up**; item unit cost updates to the latest rate (Admin).
-   - Transfer, Adjustment, Production as before. (Sales was removed.)
+   - **Delivery Challan** (DC-0001…) — material going out to a client / site. **Stock goes down.** Can copy items from a BOM Requisition.
+   - **BOM Requisition** (BOM-0001…) — material required for a client / project. **Request only — no stock change.**
+   - **Purchase** — supplier invoice (invoice no. typed), items with qty + rate. **Stock goes up**; item cost updates to the latest rate (Admin).
+   - **Sales Return** (SR-0001…) — material coming back from a client. **Stock goes up.** Can copy items from a DC.
+   - **Purchase Return** (PR-0001…) — material going back to the vendor. **Stock goes down.** Can copy items from a purchase invoice.
+   - Transfer, Adjustment, Production as before.
+   - **PDF:** after saving, tap **Download PDF**; any older document has a **PDF** link in History / Last entries. Company name, address, GSTIN, phone and email for the PDF header are set in **Setup → Company details** (Admin).
    - Works on phones: one-column forms, large buttons, card layout for lists.
 
 - An item that has transactions can't be deleted; mark it *inactive* instead. Deleting a production entry also puts back the materials it used.

@@ -36,7 +36,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .tw{overflow:auto;max-height:65vh}
 .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
 .p-out{background:#fde2dd;color:var(--red)} .p-low{background:#fdf0cf;color:var(--amber)} .p-ok{background:#dff3e6;color:var(--green)} .p-none{background:#edf0f4;color:var(--grey)}
-.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-dc{color:#c05621} .t-bom{color:#6b46c1} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
+.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-dc{color:#c05621} .t-bom{color:#6b46c1} .t-sret{color:#2f855a} .t-pret{color:#c53030} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 input,select,textarea{font:inherit;padding:8px 10px;border:1px solid #cbd2dc;border-radius:7px;background:#fff;min-width:0}
 input:focus,select:focus,textarea:focus{outline:2px solid #90cdf4;border-color:#90cdf4}
@@ -120,8 +120,8 @@ const IS_API = !IS_GAS && !!CFG.GSHEET_API_URL && !/[?&]demo\b/.test(location.se
 const LIVE = !IS_GAS && !IS_API && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);  // Supabase mode
 const MODE = IS_GAS ? "gsheet" : IS_API ? "gsheet-api" : LIVE ? "supabase" : "demo";
 const TABLES = ["locations","vendors","items","bom","transactions"];
-const TYPES = {dc:"Delivery Challan",bom:"BOM Requisition",purchase:"Purchase",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
-const OUT_TYPES = ["dc","sale","consume"];   // bom = requisition only, no stock effect
+const TYPES = {dc:"Delivery Challan",bom:"BOM Requisition",purchase:"Purchase",sret:"Sales Return",pret:"Purchase Return",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
+const OUT_TYPES = ["dc","pret","sale","consume"];   // bom = requisition only, no stock effect
 const REASONS = ["Damaged","Expired","Lost / Theft","Stock count correction","Sample / Free","Customer return"];
 
 // ---------------- helpers
@@ -175,7 +175,7 @@ function friendly(e){ const m=e.message||String(e);
 function gas(req){ return new Promise((res,rej)=>google.script.run.withSuccessHandler(res).withFailureHandler(e=>rej(new Error(String((e&&e.message)||e).replace(/^(Exception|Error):\s*/,"")))).api(req)); }
 const Gas = {
   async init(){},
-  async loadAll(){ const r=await gas({op:"load"}); S.user=r.user; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; } return r.data; },
+  async loadAll(){ const r=await gas({op:"load"}); S.user=r.user; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; S.company=r.settings.COMPANY||null; } return r.data; },
   insert:(t,rows)=>gas({op:"insert",table:t,rows:[].concat(rows)}),
   update:(t,id,patch)=>gas({op:"update",table:t,id,patch}),
   remove:(t,ids)=>gas({op:"remove",table:t,ids:[].concat(ids)})
@@ -191,7 +191,7 @@ async function apiPost(body){
 async function apiCall(req){ return apiPost({token:(getAuth()||{}).token,req}); }
 const Api = {
   async init(){},
-  async loadAll(){ const r=await apiCall({op:"load"}); S.user=r.user||(getAuth()||{}).name; S.role=r.role||(getAuth()||{}).role; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; } return r.data; },
+  async loadAll(){ const r=await apiCall({op:"load"}); S.user=r.user||(getAuth()||{}).name; S.role=r.role||(getAuth()||{}).role; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; S.company=r.settings.COMPANY||null; } return r.data; },
   insert:(t,rows)=>apiCall({op:"insert",table:t,rows:[].concat(rows)}),
   update:(t,id,patch)=>apiCall({op:"update",table:t,id,patch}),
   remove:(t,ids)=>apiCall({op:"remove",table:t,ids:[].concat(ids)})
@@ -199,7 +199,7 @@ const Api = {
 const DB = IS_GAS ? Gas : IS_API ? Api : LIVE ? Remote : Local;
 
 // ---------------- state
-const S = { tab:"dash", user:null, d:{locations:[],vendors:[],items:[],bom:[],transactions:[]}, year:new Date().getFullYear(), loc:null, entryType:"dc", hdr:{}, lines:{} };
+const S = { company:(()=>{ try{ return JSON.parse(localStorage.getItem("invtracker_company"))||null; }catch(e){ return null; } })(), tab:"dash", user:null, d:{locations:[],vendors:[],items:[],bom:[],transactions:[]}, year:new Date().getFullYear(), loc:null, entryType:"dc", hdr:{}, lines:{} };
 async function reload(){ if(DB.loadAll){ const d=await DB.loadAll(); TABLES.forEach(t=>S.d[t]=d[t]||[]); } else { const res=await Promise.all(TABLES.map(t=>DB.all(t))); TABLES.forEach((t,i)=>S.d[t]=res[i]); } compute(); }
 
 function compute(){
@@ -211,6 +211,8 @@ function compute(){
       case "purchase": add(it,t.location_id,q); it.purchased+=q; it.purchasedValue+=q*num(t.unit_cost); if(!it.last_in||t.tx_date>it.last_in) it.last_in=t.tx_date; break;
       case "dc": add(it,t.location_id,-q); it.issued+=q; it.issuedValue+=q*num(t.unit_cost); if(!it.last_out||t.tx_date>it.last_out) it.last_out=t.tx_date; break;
       case "bom": it.requested+=q; break;   // requisition only — no stock change
+      case "sret": add(it,t.location_id,q); it.returnedIn=(it.returnedIn||0)+q; break;    // sales return: back from client
+      case "pret": add(it,t.location_id,-q); it.returnedOut=(it.returnedOut||0)+q; break; // purchase return: back to vendor
       case "sale": add(it,t.location_id,-q); it.sold+=q; if(!it.last_out||t.tx_date>it.last_out) it.last_out=t.tx_date; break;   // legacy
       case "adjustment": add(it,t.location_id,q); it.adjusted+=q; break;
       case "transfer": add(it,t.location_id,-q); add(it,t.to_location_id,q); break;
@@ -293,12 +295,12 @@ function vDash(){
 }
 
 // ---------------- new entry
-const ENTRY_TABS=["dc","bom","purchase","transfer","adjustment","production"];
+const ENTRY_TABS=["dc","bom","purchase","sret","pret","transfer","adjustment","production"];
 const segBar = t => `<div class="seg">${ENTRY_TABS.map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';render()">${TYPES[k]}</button>`).join("")}</div>`;
 function vEntry(){
   const t=S.entryType;
   if(!S.d.locations.length || !S.d.items.length) return `<div class="card"><h2>New entry</h2><p>First add at least one <b>location</b> and one <b>item</b> in <button class="lnk" onclick="go('setup')">Setup</button> / <button class="lnk" onclick="go('items')">Items</button>.</p></div>`;
-  if(t==="dc"||t==="bom"||t==="purchase") return vMulti(t);
+  if(MULTI[t]) return vMulti(t);
   const f=[]; const L=(lab,html,wide)=>f.push(`<label class="${wide?"wide":""}">${lab}${html}</label>`);
   const finished = new Set(S.d.bom.map(b=>b.finished_item_id));
   L("Date",`<input type="date" name="tx_date" value="${today()}" required>`);
@@ -319,7 +321,7 @@ function vEntry(){
   </div>${recentList(8)}`;
 }
 // ---------------- auto document numbers (server assigns in Google Sheet mode; same rule here for preview/demo)
-const DOC_PREFIX={dc:"DC-",bom:"BOM-"};
+const DOC_PREFIX={dc:"DC-",bom:"BOM-",sret:"SR-",pret:"PR-"};
 function nextDocRef(type, txs){ const p=DOC_PREFIX[type]; if(!p) return ""; const re=new RegExp("^"+p+"(\\d+)$","i"); let mx=0;
   (txs||S.d.transactions).forEach(x=>{ const m=x.type===type&&String(x.ref||"").trim().match(re); if(m) mx=Math.max(mx,+m[1]); }); return p+String(mx+1).padStart(4,"0"); }
 function assignDocNumbers(rows, txs){ const given={}; rows.forEach(r=>{ if(!DOC_PREFIX[r.type]||(r.ref&&String(r.ref).trim())) return; const k=r.type+"|"+(r.batch_id||r.id);
@@ -331,31 +333,45 @@ function findItemByLabel(v){ v=String(v||"").trim(); if(!v) return null; const s
 function mHdr(t){ return S.hdr[t]||(S.hdr[t]={tx_date:today(),location_id:(S.d.locations[0]||{}).id,party:"",ref:"",notes:""}); }
 function mLines(t){ return S.lines[t]||(S.lines[t]=[]); }
 const MULTI = {
-  dc:{title:"Delivery Challan", sub:"Material going out to a client / site — stock goes down", wh:"Warehouse (stock out)", party:"Client / Site *", partyPh:"Select or type client", ref:"DC no. (automatic)", refPh:"", auto:true, date:"DC date", notes:"Vehicle no., site address, terms…", save:"Save Delivery Challan"},
-  bom:{title:"BOM Requisition", sub:"Material required for a client / project — request only, stock does not change", wh:"Warehouse (for reference)", party:"Client / Project *", partyPh:"Select or type client", ref:"BOM no. (automatic)", refPh:"", auto:true, date:"Date", notes:"Site, project, terms…", save:"Save BOM Requisition"},
-  purchase:{title:"Purchase invoice", sub:"One supplier invoice with many items — stock goes up", wh:"Warehouse (stock in)", party:"Vendor / Supplier *", partyPh:"Select or type vendor", ref:"Invoice no. *", refPh:"e.g. INV-1045", date:"Invoice date", notes:"PO no., transport, terms…", save:"Save purchase invoice"}
+  dc:{title:"Delivery Challan", sub:"Material going out to a client / site — stock goes down", wh:"Warehouse (stock out)", party:"Client / Site *", partyPh:"Select or type client", ref:"DC no. (automatic)", auto:true, date:"DC date", notes:"Vehicle no., site address, terms…", save:"Save Delivery Challan"},
+  bom:{title:"BOM Requisition", sub:"Material required for a client / project — request only, stock does not change", wh:"Warehouse (for reference)", party:"Client / Project *", partyPh:"Select or type client", ref:"BOM no. (automatic)", auto:true, date:"Date", notes:"Site, project, terms…", save:"Save BOM Requisition"},
+  purchase:{title:"Purchase invoice", sub:"One supplier invoice with many items — stock goes up", wh:"Warehouse (stock in)", party:"Vendor / Supplier *", partyPh:"Select or type vendor", ref:"Invoice no. *", refPh:"e.g. INV-1045", date:"Invoice date", notes:"PO no., transport, terms…", save:"Save purchase invoice"},
+  sret:{title:"Sales Return", sub:"Material coming back from a client / site — stock goes up", wh:"Warehouse (stock in)", party:"Client / Site *", partyPh:"Select or type client", ref:"Return no. (automatic)", auto:true, date:"Return date", notes:"Reason for return, vehicle no.…", save:"Save Sales Return"},
+  pret:{title:"Purchase Return", sub:"Material going back to the vendor — stock goes down", wh:"Warehouse (stock out)", party:"Vendor / Supplier *", partyPh:"Select or type vendor", ref:"Return no. (automatic)", auto:true, date:"Return date", notes:"Reason for return, debit note no.…", save:"Save Purchase Return"}
 };
-function bomGroups(){ const g={}; S.d.transactions.filter(x=>x.type==="bom").forEach(x=>{ const k=x.batch_id||("id"+x.id); (g[k]||(g[k]={key:k,ref:x.ref,party:x.party,date:x.tx_date,loc:x.location_id,lines:[]})).lines.push(x); });
-  return Object.values(g).sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,60); }
+// rate: show rate/amount columns · vendor: party is a vendor · out: stock goes down (shortage check) · src: can copy lines from this document type
+const DOC_META = {
+  dc:{pdf:"DELIVERY CHALLAN", partyLbl:"Delivered to", whLbl:"Dispatched from", out:true, src:"bom", srcLbl:"BOM Requisition", srcNote:"Against BOM ", sign:["Prepared by","Checked by","Receiver's signature"]},
+  bom:{pdf:"BOM REQUISITION", partyLbl:"Client / Project", whLbl:"Warehouse", note:"This is a material requisition only. It is not a delivery document and does not move stock.", sign:["Requested by","Checked by","Approved by"]},
+  purchase:{pdf:"PURCHASE / GOODS RECEIPT", partyLbl:"Vendor", whLbl:"Received at", rate:true, vendor:true, sign:["Received by","Checked by","Authorised signatory"]},
+  sret:{pdf:"SALES RETURN", partyLbl:"Returned by (client)", whLbl:"Received at", src:"dc", srcLbl:"Delivery Challan", srcNote:"Against DC ", sign:["Received by","Checked by","Client's signature"]},
+  pret:{pdf:"PURCHASE RETURN", partyLbl:"Returned to (vendor)", whLbl:"Dispatched from", rate:true, vendor:true, out:true, src:"purchase", srcLbl:"Purchase invoice", srcNote:"Against invoice ", sign:["Prepared by","Checked by","Vendor's signature"]}
+};
+function docGroups(type){ const g={}; S.d.transactions.filter(x=>x.type===type).forEach(x=>{ const k=x.batch_id||("id"+x.id); (g[k]||(g[k]={key:k,ref:x.ref,party:x.party,date:x.tx_date,loc:x.location_id,lines:[]})).lines.push(x); });
+  return Object.values(g).sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.ref||"").localeCompare(String(a.ref||""))).slice(0,80); }
 function vMulti(t){
-  const H=mHdr(t), Ls=mLines(t), P=t==="purchase", C=MULTI[t];
+  const H=mHdr(t), Ls=mLines(t), C=MULTI[t], M=DOC_META[t], R=!!M.rate;
   if(!S.d.locations.some(l=>l.id==H.location_id)) H.location_id=(S.d.locations[0]||{}).id;
-  const parties = P ? S.d.vendors.map(v=>v.name) : [...new Set(S.d.transactions.filter(x=>(x.type==="bom"||x.type==="dc")&&x.party).map(x=>x.party))].sort();
+  const parties = M.vendor ? [...new Set(S.d.vendors.map(v=>v.name).concat(S.d.transactions.filter(x=>(x.type==="purchase"||x.type==="pret")&&x.party).map(x=>x.party)))].sort()
+                           : [...new Set(S.d.transactions.filter(x=>["bom","dc","sret"].includes(x.type)&&x.party).map(x=>x.party))].sort();
   const total = Ls.reduce((s,l)=>s+l.qty*num(l.rate),0);
   const need = {}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
-  const groups = t==="dc" ? bomGroups() : [];
-  const rows = Ls.map((l,k)=>{ const it=itemById(l.item_id); const have=(it.loc[H.location_id]||0); const short=!P&&need[l.item_id]>have;
-    return `<tr><td data-l="Item">${esc(it.name)}<div class="muted">${esc(it.sku)}${P?"":` · in stock at ${esc(locName(+H.location_id))}: ${fmtN(have)} ${esc(it.unit||"")}`}</div></td>
+  const groups = M.src ? docGroups(M.src) : [];
+  const rows = Ls.map((l,k)=>{ const it=itemById(l.item_id); const have=(it.loc[H.location_id]||0); const short=M.out&&need[l.item_id]>have;
+    return `<tr><td data-l="Item">${esc(it.name)}<div class="muted">${esc(it.sku)}${t==="purchase"?"":` · in stock at ${esc(locName(+H.location_id))}: ${fmtN(have)} ${esc(it.unit||"")}`}</div></td>
       <td data-l="Qty" class="n" style="${short?"color:var(--red);font-weight:700":""}">${fmtN(l.qty)} ${esc(it.unit||"")}</td>
-      ${P?`<td data-l="Rate" class="n">${fmtM2(l.rate)}</td><td data-l="Amount" class="n">${fmtM2(l.qty*num(l.rate))}</td>`:""}
+      ${R?`<td data-l="Rate" class="n">${fmtM2(l.rate)}</td><td data-l="Amount" class="n">${fmtM2(l.qty*num(l.rate))}</td>`:""}
       <td class="del"><button class="x" onclick="mDel('${t}',${k})" aria-label="Remove">✕ Remove</button></td></tr>`; }).join("");
-  return `<div class="card"><h2>${C.title}</h2><p class="muted" style="margin-top:-4px">${C.sub}</p>${segBar(t)}
-    ${t==="dc"&&groups.length?`<div class="hint" style="margin:0 0 12px"><label style="display:flex;flex-direction:column;gap:6px;font-weight:600">Copy items from a BOM Requisition (optional)
-      <select onchange="mFromBom(this.value)"><option value="">— choose requisition —</option>${groups.map(g=>`<option value="${esc(g.key)}">${esc((g.ref||"No no.")+" · "+(g.party||"")+" · "+fmtD(g.date)+" · "+g.lines.length+" items")}</option>`).join("")}</select></label></div>`:""}
+  const last = S.lastDoc && S.lastDoc.type===t ? S.lastDoc : null;
+  return `${last?`<div class="card" style="border-color:#9ae6b4;background:#f0fff4"><b>✓ ${esc(MULTI[t].title)} ${esc(last.ref||"")} saved</b> — ${last.n} item${last.n===1?"":"s"}
+      <div class="row" style="margin:10px 0 0"><button class="b" onclick="makePdf('${esc(last.batch)}')">⬇ Download PDF</button><button class="b2" onclick="S.lastDoc=null;render()">New ${esc(MULTI[t].title)}</button></div></div>`:""}
+  <div class="card"><h2>${C.title}</h2><p class="muted" style="margin-top:-4px">${C.sub}</p>${segBar(t)}
+    ${groups.length?`<div class="hint" style="margin:0 0 12px"><label style="display:flex;flex-direction:column;gap:6px;font-weight:600">Copy items from a ${M.srcLbl} (optional)
+      <select onchange="mFromDoc('${t}',this.value)"><option value="">— choose —</option>${groups.map(g=>`<option value="${esc(g.key)}">${esc((g.ref||"No no.")+" · "+(g.party||"")+" · "+fmtD(g.date)+" · "+g.lines.length+" items")}</option>`).join("")}</select></label></div>`:""}
     <form class="form" id="mh" oninput="mHdrInput('${t}',event)" onchange="mHdrInput('${t}',event)" onsubmit="event.preventDefault()">
       <label>${C.wh}<select name="location_id">${locOptions(H.location_id)}</select></label>
       <label>${C.party}<input name="party" list="mparties" value="${esc(H.party)}" placeholder="${C.partyPh}" autocomplete="off"><datalist id="mparties">${parties.map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label>
-      <label>${C.ref}${C.auto?`<input value="${esc(nextDocRef(t))}" readonly tabindex="-1" style="background:#f7f9fc;color:#4a5568" title="Assigned automatically when you save">`:`<input name="ref" value="${esc(H.ref)}" placeholder="${C.refPh}">`}</label>
+      <label>${C.ref}${C.auto?`<input value="${esc(nextDocRef(t))}" readonly tabindex="-1" style="background:#f7f9fc;color:#4a5568" title="Assigned automatically when you save">`:`<input name="ref" value="${esc(H.ref)}" placeholder="${C.refPh||""}">`}</label>
       <label>${C.date}<input type="date" name="tx_date" value="${esc(H.tx_date)}"></label>
       <label class="wide">Remarks<input name="notes" value="${esc(H.notes)}" placeholder="${C.notes}"></label>
     </form>
@@ -363,21 +379,22 @@ function vMulti(t){
     <form class="addline" id="ml" onsubmit="mAdd(event,'${t}')">
       <label class="li">Item<input name="item" list="mitems" placeholder="Type item name or SKU" autocomplete="off" required oninput="mItemPicked('${t}',this)"><datalist id="mitems">${activeItems().map(i=>`<option value="${esc(itemLabel(i))}">`).join("")}</datalist></label>
       <label class="lq">Qty<input name="qty" type="number" inputmode="decimal" step="any" min="0.001" required></label>
-      ${P?`<label class="lq">Rate (${CUR})<input name="rate" type="number" inputmode="decimal" step="any" min="0"></label>`:""}
+      ${R?`<label class="lq">Rate (${CUR})<input name="rate" type="number" inputmode="decimal" step="any" min="0"></label>`:""}
       <button class="b addbtn">+ Add</button>
     </form>
     <div id="mhint" class="muted" style="min-height:16px;margin:6px 0 8px"></div>
-    <table class="stack lines"><thead><tr><th>Item</th><th class="n">Qty</th>${P?`<th class="n">Rate</th><th class="n">Amount</th>`:""}<th></th></tr></thead><tbody>
-      ${rows||`<tr><td colspan="${P?5:3}" class="muted" style="text-align:center">No items added.</td></tr>`}</tbody></table>
-    ${P&&Ls.length?`<div class="total">Invoice total <b>${fmtM2(total)}</b></div>`:""}
+    <table class="stack lines"><thead><tr><th>Item</th><th class="n">Qty</th>${R?`<th class="n">Rate</th><th class="n">Amount</th>`:""}<th></th></tr></thead><tbody>
+      ${rows||`<tr><td colspan="${R?5:3}" class="muted" style="text-align:center">No items added.</td></tr>`}</tbody></table>
+    ${R&&Ls.length?`<div class="total">Total <b>${fmtM2(total)}</b></div>`:""}
     <div class="row savebar"><button class="b" id="msave" onclick="mSave('${t}')" ${Ls.length?"":"disabled"}>${C.save} (${Ls.length} item${Ls.length===1?"":"s"})</button>
       ${Ls.length?`<button class="b2" onclick="mClear('${t}')">Clear</button>`:""}</div>
   </div>${recentList(8)}`;
 }
-function mFromBom(key){ if(!key) return; const g=bomGroups().find(x=>x.key===key); if(!g) return; const H=mHdr("dc");
-  H.party=g.party||H.party; if(g.loc) H.location_id=g.loc; H.notes=("Against BOM "+(g.ref||fmtD(g.date))+(H.notes?" · "+H.notes:"")).slice(0,200);
-  const Ls=mLines("dc"); g.lines.forEach(x=>{ if(!itemById(x.item_id)) return; const ex=Ls.find(l=>l.item_id===x.item_id); if(ex) ex.qty=Math.round((ex.qty+num(x.qty))*1000)/1000; else Ls.push({item_id:x.item_id,qty:num(x.qty),rate:0}); });
-  render(); toast(`Loaded ${g.lines.length} items from ${g.ref||"requisition"} — check quantities, then save`); }
+function mFromDoc(t,key){ if(!key) return; const M=DOC_META[t]; const g=docGroups(M.src).find(x=>x.key===key); if(!g) return; const H=mHdr(t);
+  H.party=g.party||H.party; if(g.loc) H.location_id=g.loc; H.notes=(M.srcNote+(g.ref||fmtD(g.date))+(H.notes?" · "+H.notes:"")).slice(0,200);
+  const Ls=mLines(t); g.lines.forEach(x=>{ if(!itemById(x.item_id)) return; const rate=M.rate?num(x.unit_cost):0; const ex=Ls.find(l=>l.item_id===x.item_id&&num(l.rate)===rate);
+    if(ex) ex.qty=Math.round((ex.qty+num(x.qty))*1000)/1000; else Ls.push({item_id:x.item_id,qty:num(x.qty),rate}); });
+  S.lastDoc=null; render(); toast(`Loaded ${g.lines.length} items from ${g.ref||M.srcLbl} — check quantities, then save`); }
 function mHdrInput(t,e){ const H=mHdr(t), el=e.target; if(!el.name) return; const v=el.name==="location_id"?+el.value:el.value; if(H[el.name]===v) return; H[el.name]=v; if(el.name==="location_id") render(); }
 function mItemPicked(t,inp){ const it=findItemByLabel(inp.value); const h=$("#mhint"); if(!it){ h.textContent=""; return; }
   const H=mHdr(t); h.innerHTML=`${esc(it.name)} — stock ${S.d.locations.map(l=>`${esc(l.name)}: <b>${fmtN(it.loc[l.id]||0)}</b>`).join(" · ")} ${esc(it.unit||"")} ${pill(it.status)}`;
@@ -385,31 +402,77 @@ function mItemPicked(t,inp){ const it=findItemByLabel(inp.value); const h=$("#mh
 function mAdd(e,t){ e.preventDefault(); const f=e.target, it=findItemByLabel(f.item.value); if(!it) return toast("Choose an item from the list",1);
   const q=num(f.qty.value); if(!(q>0)) return toast("Enter a quantity",1);
   const rate=f.rate?num(f.rate.value):0; const Ls=mLines(t);
-  const ex=Ls.find(l=>l.item_id===it.id && (t!=="purchase"||num(l.rate)===rate));
+  const ex=Ls.find(l=>l.item_id===it.id && (!DOC_META[t].rate||num(l.rate)===rate));
   if(ex) ex.qty=Math.round((ex.qty+q)*1000)/1000; else Ls.push({item_id:it.id,qty:q,rate});
-  render(); const nf=$("#ml"); if(nf) nf.item.focus(); }
+  S.lastDoc=null; render(); const nf=$("#ml"); if(nf) nf.item.focus(); }
 function mDel(t,k){ mLines(t).splice(k,1); render(); }
 async function mClear(t){ if(await ask("Remove all items from this list?","Clear")){ S.lines[t]=[]; render(); } }
-async function mSave(t){ const H=mHdr(t), Ls=mLines(t), P=t==="purchase", C=MULTI[t]; const btn=$("#msave");
+async function mSave(t){ const H=mHdr(t), Ls=mLines(t), C=MULTI[t], M=DOC_META[t], P=t==="purchase"; const btn=$("#msave");
   if(!Ls.length) return toast("Add at least one item",1);
-  if(!String(H.party).trim()) return toast(P?"Enter the vendor":"Enter the client / site",1);
+  if(!String(H.party).trim()) return toast(M.vendor?"Enter the vendor":"Enter the client / site",1);
   if(P && !String(H.ref).trim()) return toast("Enter the invoice number",1);
   if(!H.tx_date) return toast("Choose a date",1);
   const loc=+H.location_id;
   if(P){ const dup=S.d.transactions.some(x=>x.type==="purchase"&&String(x.ref||"").trim().toLowerCase()===H.ref.trim().toLowerCase()&&String(x.party||"").trim().toLowerCase()===H.party.trim().toLowerCase());
     if(dup && !(await ask(`Invoice ${H.ref} from ${H.party} is already entered.\n\nSave it again anyway?`,"Save anyway"))) return; }
-  if(t==="dc"){ const need={}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
+  if(M.out){ const need={}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
     const short=Object.entries(need).filter(([id,q])=>(itemById(+id).loc[loc]||0)<q).map(([id,q])=>{ const it=itemById(+id); return `${it.name}: need ${fmtN(q)}, have ${fmtN(it.loc[loc]||0)}`; });
     if(short.length && !(await ask("Not enough stock at "+locName(loc)+":\n\n"+short.join("\n")+"\n\nSave anyway? Stock will go below zero.","Save anyway"))) return; }
   const batch=uuid();
-  const rows=Ls.map(l=>{ const it=itemById(l.item_id); return {tx_date:H.tx_date,type:t,item_id:l.item_id,location_id:loc,qty:l.qty,unit_cost:P?num(l.rate):num(it.unit_cost),party:H.party.trim(),ref:C.auto?null:(H.ref.trim()||null),notes:H.notes.trim()||null,batch_id:batch}; });
+  const rows=Ls.map(l=>{ const it=itemById(l.item_id); return {tx_date:H.tx_date,type:t,item_id:l.item_id,location_id:loc,qty:l.qty,unit_cost:M.rate?num(l.rate):num(it.unit_cost),party:H.party.trim(),ref:C.auto?null:(H.ref.trim()||null),notes:H.notes.trim()||null,batch_id:batch}; });
   btn.disabled=true; btn.textContent="Saving…";
   try{ const saved=await DB.insert("transactions", rows); const docNo=(C.auto?((saved&&saved[0]&&saved[0].ref)||""):H.ref.trim());
     if(P && isAdmin()){ for(const l of Ls){ const it=itemById(l.item_id); if(num(l.rate)>0 && num(l.rate)!==num(it.unit_cost)) await DB.update("items", it.id, {unit_cost:num(l.rate)}); } }
-    const msg=`${C.title}${docNo?" "+docNo:""} saved — ${Ls.length} item${Ls.length===1?"":"s"}${P?", "+fmtM2(Ls.reduce((s,l)=>s+l.qty*num(l.rate),0)):""}${t==="bom"?" (no stock change)":""}`;
-    S.lines[t]=[]; H.ref=""; H.notes=""; if(!P) H.party="";
+    const msg=`${C.title}${docNo?" "+docNo:""} saved — ${Ls.length} item${Ls.length===1?"":"s"}${M.rate?", "+fmtM2(Ls.reduce((s,l)=>s+l.qty*num(l.rate),0)):""}${t==="bom"?" (no stock change)":""}`;
+    S.lastDoc={type:t,batch,ref:docNo,n:Ls.length};
+    S.lines[t]=[]; H.ref=""; H.notes=""; if(!M.vendor) H.party="";
     await reload(); render(); toast(msg); window.scrollTo(0,0);
   }catch(err){ toast(err.message,1); btn.disabled=false; btn.textContent=C.save; } }
+
+// ---------------- PDF documents (jsPDF, loaded on first use)
+let _pdfLib=null;
+function loadScript(src){ return new Promise((res,rej)=>{ const s=document.createElement("script"); s.src=src; s.onload=res; s.onerror=()=>rej(new Error("Couldn't load the PDF tool — check your internet connection.")); document.head.appendChild(s); }); }
+function loadPdfLib(){ return _pdfLib||(_pdfLib=(async()=>{ if(!window.jspdf) await loadScript("https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js");
+  if(!(window.jspdf&&window.jspdf.jsPDF&&window.jspdf.jsPDF.API.autoTable)) await loadScript("https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"); })().catch(e=>{ _pdfLib=null; throw e; })); }
+const pdfN = v => (Math.round(num(v)*1000)/1000).toLocaleString("en-IN",{maximumFractionDigits:3});
+const pdfM = v => num(v).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+async function makePdf(batch){
+  const lines=S.d.transactions.filter(x=>x.batch_id===batch && x.type!=="consume").sort((a,b)=>a.id-b.id);
+  if(!lines.length) return toast("Document not found",1);
+  const f=lines[0], t=f.type, M=DOC_META[t]; if(!M) return toast("No PDF for this entry type",1);
+  try{ toast("Preparing PDF…"); await loadPdfLib(); }catch(e){ return toast(e.message,1); }
+  const { jsPDF } = window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
+  const W=210, L=14, Rt=W-14; let y=15; const co=S.company||{}; const name=(co.name||CFG.BUSINESS_NAME||"").trim();
+  doc.setTextColor(20); doc.setFont("helvetica","bold"); doc.setFontSize(15); doc.text(name||"Company name (Setup → Company details)", L, y);
+  doc.setFont("helvetica","normal"); doc.setFontSize(9); y+=5;
+  if(co.address){ const a=doc.splitTextToSize(String(co.address),125); doc.text(a,L,y); y+=a.length*4; }
+  const contact=[co.gstin?"GSTIN: "+co.gstin:"", co.phone?"Ph: "+co.phone:"", co.email||""].filter(Boolean).join("     ");
+  if(contact){ doc.text(contact,L,y); y+=4; }
+  y+=2; doc.setFillColor(31,58,95); doc.rect(L,y,Rt-L,9,"F"); doc.setTextColor(255); doc.setFont("helvetica","bold"); doc.setFontSize(12); doc.text(M.pdf, W/2, y+6.2, {align:"center"}); doc.setTextColor(20); y+=13;
+  const left=[[M.partyLbl, f.party||"-"],[M.whLbl, locName(f.location_id)]]; if(f.notes) left.push(["Remarks", f.notes]);
+  const right=[[t==="purchase"?"Invoice no.":"Document no.", f.ref||"-"],["Date", fmtD(f.tx_date)],["Entered by", f.created_by||"-"]];
+  const kv=(rows,x,w)=>{ let yy=y; doc.setFontSize(9.5); rows.forEach(([k,v])=>{ doc.setFont("helvetica","bold"); doc.text(k+":",x,yy); doc.setFont("helvetica","normal"); const vv=doc.splitTextToSize(String(v),w-30); doc.text(vv,x+30,yy); yy+=Math.max(1,vv.length)*4.6; }); return yy; };
+  y=Math.max(kv(left,L,112), kv(right,132,64))+3;
+  const head=[["#","Item","SKU","Unit","Qty"].concat(M.rate?["Rate (Rs.)","Amount (Rs.)"]:[])];
+  let tq=0, ta=0;
+  const body=lines.map((x,i)=>{ const it=itemById(x.item_id)||{}; const q=num(x.qty); tq+=q; const a=q*num(x.unit_cost); ta+=a;
+    return [String(i+1), it.name||"?", it.sku||"", it.unit||"", pdfN(q)].concat(M.rate?[pdfM(x.unit_cost), pdfM(a)]:[]); });
+  const units=new Set(lines.map(x=>(itemById(x.item_id)||{}).unit||"")); const oneUnit=units.size===1;
+  const foot=[["","Total","","",oneUnit?pdfN(tq):""].concat(M.rate?["",pdfM(ta)]:[])];
+  doc.autoTable({ startY:y, head, body, foot, theme:"grid", margin:{left:L,right:14},
+    styles:{font:"helvetica",fontSize:9,cellPadding:2,textColor:20,lineColor:[200,206,214]}, headStyles:{fillColor:[238,242,247],textColor:20,fontStyle:"bold"}, footStyles:{fillColor:[238,242,247],textColor:20,fontStyle:"bold"},
+    didParseCell: d=>{ if(d.column.index>=4) d.cell.styles.halign="right"; if(d.column.index===0) d.cell.styles.halign="center"; },
+    columnStyles: Object.assign({0:{cellWidth:9,halign:"center"},2:{cellWidth:22},3:{cellWidth:16},4:{halign:"right",cellWidth:20}}, M.rate?{5:{halign:"right",cellWidth:24},6:{halign:"right",cellWidth:28}}:{}) });
+  y=doc.lastAutoTable.finalY+6;
+  if(M.note){ doc.setFont("helvetica","italic"); doc.setFontSize(9); doc.text(doc.splitTextToSize(M.note,Rt-L),L,y); y+=8; }
+  doc.setFont("helvetica","normal"); doc.setFontSize(9);
+  doc.text(`Total items: ${lines.length}${oneUnit?`    Total quantity: ${pdfN(tq)} ${[...units][0]}`:""}${M.rate?`    Total amount: Rs. ${pdfM(ta)}`:""}`, L, y);
+  let sy=Math.max(y+28, 250); if(sy>270){ doc.addPage(); sy=40; }
+  const cw=(Rt-L)/3; M.sign.forEach((lbl,i)=>{ const x=L+i*cw; doc.setDrawColor(120); doc.line(x+4,sy,x+cw-4,sy); doc.text(lbl,x+cw/2,sy+5,{align:"center"}); if(i===0&&f.created_by){ doc.setFontSize(8); doc.text(String(f.created_by),x+cw/2,sy-2,{align:"center"}); doc.setFontSize(9); } });
+  const pages=doc.getNumberOfPages(); for(let i=1;i<=pages;i++){ doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(130); doc.text(`${name} · ${M.pdf} ${f.ref||""} · page ${i} of ${pages}`, W/2, 290, {align:"center"}); }
+  const fname=(String(f.ref||M.pdf).replace(/[^A-Za-z0-9._-]+/g,"-"))+".pdf";
+  doc.save(fname); toast("PDF downloaded: "+fname);
+}
 function entryItemChanged(sel){ const it=itemById(+sel.value); const f=$("#ef"); const info=$("#einfo"); if(!it){info.style.display="none";return;}
   if(f.unit_price && !f.unit_price.value) f.unit_price.value=it.sell_price||"";
   if(f.unit_cost && !f.unit_cost.value) f.unit_cost.value=it.unit_cost||"";
@@ -440,11 +503,11 @@ async function saveEntry(e){ e.preventDefault(); const f=e.target, t=S.entryType
     await reload(); toast(TYPES[t]+" saved"); const keepDate=rec.tx_date; render(); const nf=$("#ef"); if(nf) nf.tx_date.value=keepDate;
   }catch(err){ toast(err.message,1); btn.disabled=false; } }
 function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
-  const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : (t.type==="purchase"||t.type==="dc") ? (num(t.unit_cost)?fmtM2(q*num(t.unit_cost)):"") : "";
+  const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : ["purchase","dc","sret","pret"].includes(t.type) ? (num(t.unit_cost)?fmtM2(q*num(t.unit_cost)):"") : "";
   const where = t.type==="transfer" ? `${esc(locName(t.location_id))} → ${esc(locName(t.to_location_id))}` : esc(locName(t.location_id));
   const sign = OUT_TYPES.includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(t.type==="transfer"||t.type==="bom"?"":"+");
   return `<tr><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span></td><td>${it?esc(it.name):"?"}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
-  <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
+  <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}${DOC_META[t.type]&&t.batch_id?` · <button class="lnk" onclick="makePdf('${esc(t.batch_id)}')">PDF</button>`:""}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
 function recentList(n){ const r=[...S.d.transactions].filter(t=>t.type!=="consume").sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
   return `<div class="card"><h2>Last ${n} entries</h2><div class="tw"><table class="stack tx"><thead><tr><th>Date · Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr></thead><tbody>${r.map(t=>txRow(t,true)).join("")}</tbody></table></div></div>`; }
 async function delTx(id){ const t=S.d.transactions.find(x=>x.id===id); if(!t) return; const it=itemById(t.item_id);
@@ -520,7 +583,16 @@ function vHist(){ const h=S.h; const q=h.q.toLowerCase();
 // ---------------- setup
 function vSetup(){
   const fin=[...new Set(S.d.bom.map(b=>b.finished_item_id))];
-  return `<div class="grid2">
+  const co=S.company||{};
+  return `<div class="card"><h2>Company details (printed on PDFs)</h2>
+    <form class="form" id="cof" onsubmit="saveCompany(event)">
+      <label class="wide">Company name<input name="name" value="${esc(co.name||CFG.BUSINESS_NAME||"")}"></label>
+      <label class="wide">Address<textarea name="address" rows="2">${esc(co.address||"")}</textarea></label>
+      <label>GSTIN<input name="gstin" value="${esc(co.gstin||"")}" autocapitalize="characters"></label>
+      <label>Phone<input name="phone" value="${esc(co.phone||"")}" inputmode="tel"></label>
+      <label>Email<input name="email" value="${esc(co.email||"")}" inputmode="email"></label>
+      <div style="grid-column:1/-1"><button class="b">Save company details</button></div></form></div>
+  <div class="grid2">
   <div class="card"><h2>Locations</h2><table>${S.d.locations.map(l=>`<tr><td>${esc(l.name)}</td><td style="text-align:right"><button class="lnk" onclick="renameRow('locations',${l.id})">Rename</button> <button class="x" onclick="delRow('locations',${l.id})">Delete</button></td></tr>`).join("")}</table>
     <form class="row" style="margin-top:8px" onsubmit="addRow(event,'locations')"><input name="name" placeholder="New location (warehouse, store, site…)" required style="flex:1"><button class="b">Add</button></form></div>
   <div class="card"><h2>Vendors</h2><table>${S.d.vendors.map(v=>`<tr><td><b>${esc(v.name)}</b><div class="muted">${esc([v.contact,v.phone,v.email].filter(Boolean).join(" · "))}${v.lead_days?` · lead time ${v.lead_days} days`:""}</div></td><td style="text-align:right;white-space:nowrap"><button class="lnk" onclick="editVendor(${v.id})">Edit</button> <button class="x" onclick="delRow('vendors',${v.id})">Delete</button></td></tr>`).join("")}</table>
@@ -536,6 +608,9 @@ function vSetup(){
   ${IS_GAS||IS_API?`<div class="card"><h2>Google Sheet</h2><p class="muted">All entries are saved in your Google Sheet tabs (Items, Transactions…). Refresh the <b>Stock Report</b> tab to see current stock by location inside the Sheet.</p><button class="b" onclick="sheetReport(this)">Update Stock Report tab</button></div>`:""}
   <div class="card"><h2>Backup</h2><div class="row"><button class="b2" onclick="exportItems()">Items + stock (CSV)</button><button class="b2" onclick="exportTx()">All transactions (CSV)</button><button class="b2" onclick="exportStockLoc()">Stock by location (CSV)</button></div></div>`;
 }
+async function saveCompany(e){ e.preventDefault(); const f=e.target, b=f.querySelector("button"); const v={}; ["name","address","gstin","phone","email"].forEach(k=>v[k]=f[k].value.trim());
+  b.disabled=true; try{ if(IS_API) await apiCall({op:"company",values:v}); else if(IS_GAS) await gas({op:"company",values:v}); else { try{ localStorage.setItem("invtracker_company",JSON.stringify(v)); }catch(_){} }
+    S.company=v; if(v.name) CFG.BUSINESS_NAME=v.name; await reload(); render(); toast("Company details saved"); }catch(err){ toast(err.message,1); b.disabled=false; } }
 async function addRow(e,t){ e.preventDefault(); const name=e.target.name.value.trim(); if(!name) return; try{ await DB.insert(t,{name}); await reload(); render(); toast("Added"); }catch(err){ toast(err.message,1); } }
 async function renameRow(t,id){ const r=S.d[t].find(x=>x.id===id); const n=await ask("New name","Save",r.name); if(!n||n.trim()===r.name) return; try{ await DB.update(t,id,{name:n.trim()}); await reload(); render(); }catch(e){ toast(e.message,1); } }
 async function delRow(t,id){ if(!(await ask("Delete this? This can't be undone.","Delete"))) return; try{ await DB.remove(t,id); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
@@ -553,8 +628,8 @@ function editVendor(id){ const v=id?S.d.vendors.find(x=>x.id===id):{}; const m=m
 // ---------------- CSV
 function csv(rows){ return rows.map(r=>r.map(v=>{ v=v==null?"":String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }).join(",")).join("\n"); }
 function download(name, text){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["﻿"+text],{type:"text/csv"})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); }
-function exportItems(){ const rows=[["sku","name","category","type","unit","vendor","unit_cost","reorder_level","reorder_qty","stock","stock_value","status","purchased","delivered_dc","requested_bom","last_purchase","last_dc"]];
-  Object.values(S.calc).forEach(i=>rows.push([i.sku,i.name,i.category,i.type,i.unit,vendName(i.vendor_id),i.unit_cost,i.reorder_level,i.reorder_qty,i.stock,i.value.toFixed(2),i.status,i.purchased,i.issued,i.requested,i.last_in||"",i.last_out||""]));
+function exportItems(){ const rows=[["sku","name","category","type","unit","vendor","unit_cost","reorder_level","reorder_qty","stock","stock_value","status","purchased","delivered_dc","requested_bom","sales_returns","purchase_returns","last_purchase","last_dc"]];
+  Object.values(S.calc).forEach(i=>rows.push([i.sku,i.name,i.category,i.type,i.unit,vendName(i.vendor_id),i.unit_cost,i.reorder_level,i.reorder_qty,i.stock,i.value.toFixed(2),i.status,i.purchased,i.issued,i.requested,i.returnedIn||0,i.returnedOut||0,i.last_in||"",i.last_out||""]));
   download(`items-${today()}.csv`, csv(rows)); }
 function exportTx(){ const rows=[["date","type","sku","item","location","to_location","qty","unit_price","discount","unit_cost","party","ref","reason","notes","entered_by"]];
   [...S.d.transactions].sort((a,b)=>a.tx_date.localeCompare(b.tx_date)||a.id-b.id).forEach(t=>{ const it=itemById(t.item_id)||{}; rows.push([t.tx_date,t.type,it.sku,it.name,locName(t.location_id),t.to_location_id?locName(t.to_location_id):"",t.qty,t.unit_price,t.discount,t.unit_cost,t.party,t.ref,t.reason,t.notes,t.created_by]); });
