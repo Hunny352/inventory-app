@@ -21,7 +21,7 @@ var TABLES = {
   vendors:      { tab: 'Vendors',      cols: ['id','name','contact','phone','email','lead_days','notes','created_at'] },
   items:        { tab: 'Items',        cols: ['id','sku','name','category','type','unit','vendor_id','unit_cost','sell_price','reorder_level','reorder_qty','active','created_at'] },
   bom:          { tab: 'BOM',          cols: ['id','finished_item_id','material_item_id','qty_per_unit','created_at'] },
-  transactions: { tab: 'Transactions', cols: ['id','tx_date','type','item_id','location_id','to_location_id','qty','unit_price','unit_cost','discount','party','ref','reason','notes','batch_id','created_by','created_at'] }
+  transactions: { tab: 'Transactions', cols: ['id','tx_date','type','item_id','location_id','to_location_id','qty','unit_price','unit_cost','discount','party','ref','reason','notes','batch_id','created_by','created_at','item_name','against'] }
 };
 var NUM_COLS = ['id','lead_days','vendor_id','unit_cost','sell_price','reorder_level','reorder_qty','finished_item_id','material_item_id','qty_per_unit','item_id','location_id','to_location_id','qty','unit_price','discount'];
 var BOOL_COLS = ['active'];
@@ -103,12 +103,17 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-// Staff: view, make entries (purchase/sale/transfer/adjustment/production), refresh report.
+// Staff: view, make entries (BOM requisition, PO, purchase, returns, transfer…), refresh report — but not Delivery Challans.
+// Manager (warehouse manager): same as Staff + can create Delivery Challans.
 // Admin: everything (edit items, setup, delete).
 function authorize_(req) {
   if (CURRENT_ROLE === 'admin') return;
   if (req.op === 'load' || req.op === 'report') return;
-  if (req.op === 'insert' && req.table === 'transactions') return;
+  if (req.op === 'insert' && req.table === 'transactions') {
+    if (CURRENT_ROLE !== 'manager' && [].concat(req.rows || []).some(function (r) { return r && r.type === 'dc'; }))
+      throw new Error('Only an Admin or Warehouse Manager can create a Delivery Challan.');
+    return;
+  }
   throw new Error('Only an Admin can do this. Ask your admin.');
 }
 
@@ -123,7 +128,7 @@ function usersSheet_() {
     var r = sh.getRange(2, 1, 1, 5);
     r.setNumberFormats([['@', '@', '@', '@', '@']]);
     r.setValues([['admin', randomPassword_(), 'Admin', 'Admin', 'Yes']]);
-    sh.getRange(1, 7).setValue('Add one row per person. Role = Admin or Staff. Active = Yes / No. Changing a password or setting Active = No signs that person out.');
+    sh.getRange(1, 7).setValue('Add one row per person. Role = Admin, Manager (warehouse manager — can create Delivery Challans) or Staff. Active = Yes / No. Changing a password or setting Active = No signs that person out.');
   }
   return sh;
 }
@@ -145,12 +150,19 @@ function findUser_(username) {
         username: String(vals[i][0]).trim(),
         password: String(vals[i][1]),
         name: String(vals[i][2]).trim() || String(vals[i][0]).trim(),
-        role: /^admin$/i.test(String(vals[i][3]).trim()) ? 'admin' : 'staff',
+        role: roleOf_(vals[i][3]),
         active: !/^(no|n|false|0|inactive)$/i.test(String(vals[i][4]).trim())
       };
     }
   }
   return null;
+}
+
+function roleOf_(v) {
+  v = String(v || '').trim();
+  if (/^admin$/i.test(v)) return 'admin';
+  if (/manager/i.test(v)) return 'manager';   // "Manager", "Warehouse Manager"
+  return 'staff';
 }
 
 function fingerprint_(user) {
@@ -234,6 +246,12 @@ function ensureSetup_() {
       var hdr = sh.getRange(1, 1, 1, def.cols.length);
       hdr.setValues([def.cols]).setFontWeight('bold').setBackground('#1f3a5f').setFontColor('#ffffff');
       sh.setFrozenRows(1);
+    } else {
+      // add any new columns (e.g. item_name, against) to an existing tab's header row
+      var cur = sh.getRange(1, 1, 1, def.cols.length).getValues()[0];
+      def.cols.forEach(function (col, k) {
+        if (!String(cur[k]).trim()) sh.getRange(1, k + 1).setValue(col).setFontWeight('bold').setBackground('#1f3a5f').setFontColor('#ffffff');
+      });
     }
   });
   var st = ss.getSheetByName('Settings');
@@ -376,7 +394,11 @@ function validate_(t, r, ctx) {
   if (t === 'transactions') {
     if (TX_TYPES.indexOf(r.type) < 0) throw new Error('Unknown entry type.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(r.tx_date || '')) throw new Error('Date must be YYYY-MM-DD.');
-    if (!has('items', r.item_id)) throw new Error('Item not found.');
+    if (r.type === 'bom' && r.item_id == null) {
+      // new item request on a BOM requisition — not in the item list yet
+      if (!r.item_name) throw new Error('Item not found.');
+      r.item_name = String(r.item_name).slice(0, 200);
+    } else if (!has('items', r.item_id)) throw new Error('Item not found.');
     if (!has('locations', r.location_id)) throw new Error('Location not found.');
     if (!r.qty) throw new Error('Quantity is required.');
     if (r.type !== 'adjustment' && r.qty <= 0) throw new Error('Quantity must be more than 0.');
