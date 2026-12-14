@@ -235,11 +235,25 @@ function locOptions(sel, blank){ return (blank?`<option value="">${blank}</optio
 const TABS_ALL=[["dash","Dashboard"],["entry","+ New Entry"],["items","Items"],["locs","Stock by Location"],["hist","History"],["setup","Setup"]];
 const visibleTabs = () => TABS_ALL.filter(([k])=>k!=="setup"||isAdmin());
 function shell(inner){
-  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}${MODE==="gsheet-api"&&S.role?` · ${S.role==="admin"?"Admin":"Staff"}`:""}</span>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
+  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}${MODE==="gsheet-api"&&S.role?` · ${S.role==="admin"?"Admin":"Staff"}`:""}</span>`:""}${IS_API||IS_GAS||LIVE?`<button onclick="refreshNow(true)" title="Load the latest entries">⟳ Refresh</button>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
   <nav>${visibleTabs().map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}</nav>
   <main>${MODE!=="demo"?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> (Supabase) or use the Google Sheet version to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main>`;
 }
-function go(tab){ if(tab==="setup"&&!isAdmin()) tab="dash"; S.tab=tab; render(); window.scrollTo(0,0); }
+function go(tab){ if(tab==="setup"&&!isAdmin()) tab="dash"; S.tab=tab; render(); window.scrollTo(0,0); refreshNow(); }
+// Keep stock current: other users / devices add entries too. Reload quietly on tab change, when the app comes back to the screen, and every minute.
+let _refreshing=null, _lastLoad=0;
+function typing(){ const a=document.activeElement; return a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.closest("#app"); }
+function refreshNow(manual){
+  if(!(IS_API||IS_GAS||LIVE) || !S.user) return Promise.resolve();
+  if(!manual && Date.now()-_lastLoad<5000) return Promise.resolve();
+  if(_refreshing) return _refreshing;
+  _refreshing=(async()=>{ try{ await reload(); _lastLoad=Date.now(); if(manual||!typing()) render(); else S._stale=true; if(manual) toast("Up to date"); }
+    catch(e){ if(manual) toast(e.message,1); } finally{ _refreshing=null; } })();
+  return _refreshing; }
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") refreshNow(); });
+window.addEventListener("focus",()=>refreshNow());
+setInterval(()=>{ if(document.visibilityState==="visible") refreshNow(); },60000);
+document.addEventListener("focusout",()=>setTimeout(()=>{ if(S._stale && !typing()){ S._stale=false; render(); } },300));
 function render(){ const v={dash:vDash,entry:vEntry,items:vItems,locs:vLocs,hist:vHist,setup:vSetup}[S.tab]; $("#app").innerHTML=shell(v()); after[S.tab]&&after[S.tab](); }
 const after={};
 
@@ -296,7 +310,7 @@ function vDash(){
 
 // ---------------- new entry
 const ENTRY_TABS=["dc","bom","purchase","sret","pret","transfer","adjustment","production"];
-const segBar = t => `<div class="seg">${ENTRY_TABS.map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';render()">${TYPES[k]}</button>`).join("")}</div>`;
+const segBar = t => `<div class="seg">${ENTRY_TABS.map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';S.lastDoc=null;render();refreshNow()">${TYPES[k]}</button>`).join("")}</div>`;
 function vEntry(){
   const t=S.entryType;
   if(!S.d.locations.length || !S.d.items.length) return `<div class="card"><h2>New entry</h2><p>First add at least one <b>location</b> and one <b>item</b> in <button class="lnk" onclick="go('setup')">Setup</button> / <button class="lnk" onclick="go('items')">Items</button>.</p></div>`;
@@ -415,6 +429,7 @@ async function mSave(t){ const H=mHdr(t), Ls=mLines(t), C=MULTI[t], M=DOC_META[t
   const loc=+H.location_id;
   if(P){ const dup=S.d.transactions.some(x=>x.type==="purchase"&&String(x.ref||"").trim().toLowerCase()===H.ref.trim().toLowerCase()&&String(x.party||"").trim().toLowerCase()===H.party.trim().toLowerCase());
     if(dup && !(await ask(`Invoice ${H.ref} from ${H.party} is already entered.\n\nSave it again anyway?`,"Save anyway"))) return; }
+  if(M.out && (IS_API||IS_GAS||LIVE)){ try{ await reload(); _lastLoad=Date.now(); }catch(e){} }
   if(M.out){ const need={}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
     const short=Object.entries(need).filter(([id,q])=>(itemById(+id).loc[loc]||0)<q).map(([id,q])=>{ const it=itemById(+id); return `${it.name}: need ${fmtN(q)}, have ${fmtN(it.loc[loc]||0)}`; });
     if(short.length && !(await ask("Not enough stock at "+locName(loc)+":\n\n"+short.join("\n")+"\n\nSave anyway? Stock will go below zero.","Save anyway"))) return; }
