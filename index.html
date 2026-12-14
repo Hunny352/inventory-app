@@ -35,6 +35,17 @@ td{padding:7px 8px;border-bottom:1px solid #f0f2f5;vertical-align:top}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .tw{overflow:auto;max-height:65vh}
 .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.tg{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11.5px;font-weight:600;background:#edf2f7;color:#4a5568;white-space:nowrap}
+.tg.g{background:#c6f6d5;color:#22543d}.tg.o{background:#feebc8;color:#7b341e}.tg.r{background:#fed7d7;color:#9b2c2c}.tg.b{background:#bee3f8;color:#2a4365}.tg.gr{background:#edf2f7;color:#718096}
+tr.newreq td{background:#fff5f5} tr.newreq td:first-child{box-shadow:inset 3px 0 0 #e53e3e}
+tr.skip td{opacity:.55} tr.sel td{background:#f7fafc} tr.detail>td{background:#f7fafc;padding:8px}
+input.qin{width:90px;text-align:right;padding:6px 8px}
+button.sm{padding:5px 10px;font-size:12.5px;min-height:0}
+td.act{white-space:nowrap;text-align:right} td.act button{margin-left:4px}
+form.addnew{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end} form.addnew input{width:96px;padding:5px 8px}
+.review .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px 16px;margin:10px 0 14px}
+.review .kv span{display:block;font-size:11.5px;color:#718096} .review h3{font-size:14px;margin:16px 0 6px}
+ul.pendlist{margin:4px 0 0;padding-left:20px} ul.pendlist li{margin:3px 0}
 .p-out{background:#fde2dd;color:var(--red)} .p-low{background:#fdf0cf;color:var(--amber)} .p-ok{background:#dff3e6;color:var(--green)} .p-none{background:#edf0f4;color:var(--grey)}
 .t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-dc{color:#c05621} .t-bom{color:#6b46c1} .t-po{color:#2b6cb0} .t-sret{color:#2f855a} .t-pret{color:#c53030} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
@@ -102,6 +113,11 @@ table.lines td.del{text-align:right;width:1%;white-space:nowrap}
   table.stack.tx td{grid-column:1/-1;text-align:left}
   table.stack.tx td[data-l]::before{content:attr(data-l)": ";color:var(--muted);font-size:12px}
   table.stack.tx td.n{text-align:left}
+  .review table.stack.lines td,table.stack.inner td{grid-column:1/-1;text-align:left}
+  .review table.stack.lines td[data-l]::before,table.stack.inner td[data-l]::before,table.stack.bomlist td[data-l=Stock]::before{content:attr(data-l)": ";color:var(--muted);font-size:12px}
+  table.stack.inner tr{grid-template-columns:1fr}
+  table.stack.bomlist td.act{grid-column:1/-1;text-align:left} table.stack.bomlist td.act button{margin:4px 6px 0 0}
+  form.addnew{justify-content:flex-start}
   .modal{padding:16px 8px}
   .tw{max-height:none}
 }
@@ -236,7 +252,7 @@ function locOptions(sel, blank){ return (blank?`<option value="">${blank}</optio
 const TABS_ALL=[["dash","Dashboard"],["entry","+ New Entry"],["items","Items"],["locs","Stock by Location"],["hist","History"],["setup","Setup"]];
 const visibleTabs = () => TABS_ALL.filter(([k])=>k!=="setup"||isAdmin());
 function shell(inner){
-  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}${MODE==="gsheet-api"&&S.role?` · ${S.role==="admin"?"Admin":"Staff"}`:""}</span>`:""}${IS_API||IS_GAS||LIVE?`<button onclick="refreshNow(true)" title="Load the latest entries">⟳ Refresh</button>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
+  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}${MODE==="gsheet-api"&&S.role?` · ${roleLabel(S.role)}`:""}</span>`:""}${IS_API||IS_GAS||LIVE?`<button onclick="refreshNow(true)" title="Load the latest entries">⟳ Refresh</button>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
   <nav>${visibleTabs().map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}</nav>
   <main>${MODE!=="demo"?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> (Supabase) or use the Google Sheet version to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main>`;
 }
@@ -291,7 +307,7 @@ function vDash(){
     <div class="kpi"><div class="l">Delivery challans</div><div class="v">${boms.size}</div></div>
     <div class="kpi"><div class="l">Units delivered</div><div class="v">${fmtN(IU)}</div></div>
     <div class="kpi"><div class="l">Delivered value (cost)</div><div class="v">${fmtM(IV)}</div></div>
-    <div class="kpi"><div class="l">BOM requisitions</div><div class="v">${reqs.size}</div></div>
+    <div class="kpi"><div class="l">BOM requisitions</div><div class="v">${reqs.size}</div><div class="muted">${bomDocs().filter(d=>d.status!=="Completed").length} pending DC</div></div>
     <div class="kpi"><div class="l">Purchase orders</div><div class="v">${pos.size}</div><div class="muted">${fmtM(POV)}</div></div>
   </div>
   <div class="grid2">
@@ -312,10 +328,11 @@ function vDash(){
 
 // ---------------- new entry
 const ENTRY_TABS=["dc","bom","po","purchase","sret","pret","transfer","adjustment","production"];
-const segBar = t => `<div class="seg">${ENTRY_TABS.map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';S.lastDoc=null;render();refreshNow()">${TYPES[k]}</button>`).join("")}</div>`;
+const segBar = t => `<div class="seg">${entryTabs().map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';S.lastDoc=null;S.review=null;render();refreshNow()">${TYPES[k]}</button>`).join("")}</div>`;
 function vEntry(){
   const t=S.entryType;
   if(!S.d.locations.length || !S.d.items.length) return `<div class="card"><h2>New entry</h2><p>First add at least one <b>location</b> and one <b>item</b> in <button class="lnk" onclick="go('setup')">Setup</button> / <button class="lnk" onclick="go('items')">Items</button>.</p></div>`;
+  if(t==="dc" && !canDC()){ S.entryType="bom"; return vEntry(); }
   if(MULTI[t]) return vMulti(t);
   const f=[]; const L=(lab,html,wide)=>f.push(`<label class="${wide?"wide":""}">${lab}${html}</label>`);
   const finished = new Set(S.d.bom.map(b=>b.finished_item_id));
@@ -358,7 +375,7 @@ const MULTI = {
 };
 // rate: show rate/amount columns · vendor: party is a vendor · out: stock goes down (shortage check) · src: can copy lines from this document type
 const DOC_META = {
-  dc:{pdf:"DELIVERY CHALLAN", partyLbl:"Delivered to", whLbl:"Dispatched from", out:true, src:"bom", srcLbl:"BOM Requisition", srcNote:"Against BOM ", sign:["Prepared by","Checked by","Receiver's signature"]},
+  dc:{pdf:"DELIVERY CHALLAN", partyLbl:"Delivered to", whLbl:"Dispatched from", out:true, sign:["Prepared by","Checked by","Receiver's signature"]},
   bom:{pdf:"BOM REQUISITION", partyLbl:"Client / Project", whLbl:"Warehouse", note:"This is a material requisition only. It is not a delivery document and does not move stock.", sign:["Requested by","Checked by","Approved by"]},
   po:{pdf:"PURCHASE ORDER", partyLbl:"Vendor", whLbl:"Deliver to", rate:true, vendor:true, note:"Please supply the above material as per the quantities and rates mentioned. Kindly quote the PO number on your invoice and delivery challan.", sign:["Prepared by","Checked by","Authorised signatory"]},
   purchase:{pdf:"PURCHASE / GOODS RECEIPT", partyLbl:"Vendor", whLbl:"Received at", rate:true, vendor:true, src:"po", srcLbl:"Purchase Order", srcNote:"Against PO ", sign:["Received by","Checked by","Authorised signatory"]},
@@ -368,22 +385,46 @@ const DOC_META = {
 function docGroups(type){ const g={}; S.d.transactions.filter(x=>x.type===type).forEach(x=>{ const k=x.batch_id||("id"+x.id); (g[k]||(g[k]={key:k,ref:x.ref,party:x.party,date:x.tx_date,loc:x.location_id,lines:[]})).lines.push(x); });
   return Object.values(g).sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.ref||"").localeCompare(String(a.ref||""))).slice(0,80); }
 function vMulti(t){
+  if(t==="dc" && S.review && S.review.dc) return vReview();
   const H=mHdr(t), Ls=mLines(t), C=MULTI[t], M=DOC_META[t], R=!!M.rate;
   if(!S.d.locations.some(l=>l.id==H.location_id)) H.location_id=(S.d.locations[0]||{}).id;
   const parties = M.vendor ? [...new Set(S.d.vendors.map(v=>v.name).concat(S.d.transactions.filter(x=>["po","purchase","pret"].includes(x.type)&&x.party).map(x=>x.party)))].sort()
                            : [...new Set(S.d.transactions.filter(x=>["bom","dc","sret"].includes(x.type)&&x.party).map(x=>x.party))].sort();
   const total = Ls.reduce((s,l)=>s+l.qty*num(l.rate),0);
-  const need = {}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
+  const need = {}; Ls.forEach(l=>{ if(l.item_id) need[l.item_id]=(need[l.item_id]||0)+num(l.qty); });
+  const showStock = t==="bom" || t==="dc";
+  const fromBom = t==="dc" && H.against ? bomDocs().find(d=>d.key===H.against) : null;
   const groups = M.src ? docGroups(M.src) : [];
-  const rows = Ls.map((l,k)=>{ const it=itemById(l.item_id); const have=(it.loc[H.location_id]||0); const short=M.out&&need[l.item_id]>have;
-    return `<tr><td data-l="Item">${esc(it.name)}<div class="muted">${esc(it.sku)}${t==="purchase"?"":` · in stock at ${esc(locName(+H.location_id))}: ${fmtN(have)} ${esc(it.unit||"")}`}</div></td>
-      <td data-l="Qty" class="n" style="${short?"color:var(--red);font-weight:700":""}">${fmtN(l.qty)} ${esc(it.unit||"")}</td>
-      ${R?`<td data-l="Rate" class="n">${fmtM2(l.rate)}</td><td data-l="Amount" class="n">${fmtM2(l.qty*num(l.rate))}</td>`:""}
+  const rows = Ls.map((l,k)=>{ const it=itemById(l.item_id);
+    if(!it) return `<tr class="newreq"><td data-l="Item"><b>${esc(l.item_name||"?")}</b> ${tag("NEW REQUEST","r")}<div class="muted">Not in the item list — Admin can add it after saving</div></td>
+      <td data-l="Qty" class="n"><input class="qin" type="number" inputmode="decimal" min="0" step="any" value="${l.qty}" onchange="mQty('${t}',${k},this.value)"></td>
+      ${showStock?`<td data-l="Stock">${tag("Not in stock","r")}</td>`:""}${R?`<td></td><td></td>`:""}
+      <td class="del"><button class="x" onclick="mDel('${t}',${k})" aria-label="Remove">✕ Remove</button></td></tr>`;
+    const have=(it.loc[H.location_id]||0); const q=num(l.qty);
+    const st = !showStock ? "" : have>=need[l.item_id] ? tag(`✓ In stock · ${fmtN(have)}`,"g") : have>0 ? tag(`Partial · ${fmtN(have)} of ${fmtN(need[l.item_id])}`,"o") : tag("✗ No stock","r");
+    const reqTxt = l.req!=null ? `<div class="muted">Requested (pending): ${fmtN(l.req)}</div>` : "";
+    return `<tr class="${t==="dc"&&q===0?"skip":""}"><td data-l="Item">${esc(it.name)}<div class="muted">${esc(it.sku)}${showStock||t==="purchase"?"":` · in stock at ${esc(locName(+H.location_id))}: ${fmtN(have)} ${esc(it.unit||"")}`}</div>${reqTxt}</td>
+      <td data-l="${t==="dc"?"Give now":"Qty"}" class="n"><input class="qin" type="number" inputmode="decimal" min="0" step="any" value="${q}" onchange="mQty('${t}',${k},this.value)"> <span class="muted">${esc(it.unit||"")}</span></td>
+      ${showStock?`<td data-l="Stock">${st}${t==="dc"&&q===0?' <span class="muted">· not giving now</span>':""}</td>`:""}
+      ${R?`<td data-l="Rate" class="n">${fmtM2(l.rate)}</td><td data-l="Amount" class="n">${fmtM2(q*num(l.rate))}</td>`:""}
       <td class="del"><button class="x" onclick="mDel('${t}',${k})" aria-label="Remove">✕ Remove</button></td></tr>`; }).join("");
+  // BOM: can a DC be made from this requisition?
+  let check="";
+  if(t==="bom" && Ls.length){ const known=Ls.filter(l=>itemById(l.item_id)), nw=Ls.length-known.length;
+    const full=known.filter(l=>(itemById(l.item_id).loc[H.location_id]||0)>=need[l.item_id]).length, part=known.filter(l=>{ const h=itemById(l.item_id).loc[H.location_id]||0; return h>0&&h<need[l.item_id]; }).length;
+    const res = known.length && full===known.length ? ["✓ DC can be made in full","g"] : (full+part)>0 ? ["⚠ DC possible only partly","o"] : ["✗ DC not possible — no stock","r"];
+    check=`<div class="hint" style="margin:10px 0">${tag(res[0],res[1])} <span class="muted" style="margin-left:6px">${full} in stock · ${part} partial · ${known.length-full-part} no stock${nw?` · <b style="color:var(--red)">${nw} new item request${nw>1?"s":""}</b>`:""} — at ${esc(locName(+H.location_id))}</span></div>`; }
   const last = S.lastDoc && S.lastDoc.type===t ? S.lastDoc : null;
+  const pend = (t==="dc"||t==="bom") ? bomListCard(t) : "";
+  const canAddNew = t==="bom";
   return `${last?`<div class="card" style="border-color:#9ae6b4;background:#f0fff4"><b>✓ ${esc(MULTI[t].title)} ${esc(last.ref||"")} saved</b> — ${last.n} item${last.n===1?"":"s"}
       <div class="row" style="margin:10px 0 0"><button class="b" onclick="makePdf('${esc(last.batch)}')">⬇ Download PDF</button><button class="b2" onclick="S.lastDoc=null;render()">New ${esc(MULTI[t].title)}</button></div></div>`:""}
+  ${t==="dc"?pend:""}
   <div class="card"><h2>${C.title}</h2><p class="muted" style="margin-top:-4px">${C.sub}</p>${segBar(t)}
+    ${fromBom?`<div class="hint" style="margin:0 0 12px;border-color:#90cdf4;background:#ebf8ff"><b>Draft DC against ${esc(fromBom.ref||"BOM")}</b> · ${esc(fromBom.party||"")}<br>
+      <span class="muted">Quantities are filled with what is in stock. Change any quantity, set 0 for items you are not giving now, or remove a line — anything not given stays pending on the BOM. You will see a final review before the DC is created.</span>
+      ${fromBom.rows.some(r=>r.isNew)?`<div style="margin-top:6px">${tag("NEW items not in the item list","r")} <span class="muted">${fromBom.rows.filter(r=>r.isNew).map(r=>esc(r.name)).join(", ")} — can't be issued until Admin adds them to the item list</span></div>`:""}
+      <div style="margin-top:8px"><button class="lnk" onclick="cancelBomDc()">Cancel this draft</button></div></div>`:""}
     ${groups.length?`<div class="hint" style="margin:0 0 12px"><label style="display:flex;flex-direction:column;gap:6px;font-weight:600">Copy items from a ${M.srcLbl} (optional)
       <select onchange="mFromDoc('${t}',this.value)"><option value="">— choose —</option>${groups.map(g=>`<option value="${esc(g.key)}">${esc((g.ref||"No no.")+" · "+(g.party||"")+" · "+fmtD(g.date)+" · "+g.lines.length+" items")}</option>`).join("")}</select></label></div>`:""}
     <form class="form" id="mh" oninput="mHdrInput('${t}',event)" onchange="mHdrInput('${t}',event)" onsubmit="event.preventDefault()">
@@ -395,19 +436,108 @@ function vMulti(t){
     </form>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
     <form class="addline" id="ml" onsubmit="mAdd(event,'${t}')">
-      <label class="li">Item<input name="item" list="mitems" placeholder="Type item name or SKU" autocomplete="off" required oninput="mItemPicked('${t}',this)"><datalist id="mitems">${activeItems().map(i=>`<option value="${esc(itemLabel(i))}">`).join("")}</datalist></label>
+      <label class="li">Item<input name="item" list="mitems" placeholder="${canAddNew?"Type item name or SKU — or a new item name":"Type item name or SKU"}" autocomplete="off" required oninput="mItemPicked('${t}',this)"><datalist id="mitems">${activeItems().map(i=>`<option value="${esc(itemLabel(i))}">`).join("")}</datalist></label>
       <label class="lq">Qty<input name="qty" type="number" inputmode="decimal" step="any" min="0.001" required></label>
       ${R?`<label class="lq">Rate (${CUR})<input name="rate" type="number" inputmode="decimal" step="any" min="0"></label>`:""}
       <button class="b addbtn">+ Add</button>
     </form>
-    <div id="mhint" class="muted" style="min-height:16px;margin:6px 0 8px"></div>
-    <table class="stack lines"><thead><tr><th>Item</th><th class="n">Qty</th>${R?`<th class="n">Rate</th><th class="n">Amount</th>`:""}<th></th></tr></thead><tbody>
-      ${rows||`<tr><td colspan="${R?5:3}" class="muted" style="text-align:center">No items added.</td></tr>`}</tbody></table>
+    <div id="mhint" class="muted" style="min-height:16px;margin:6px 0 8px">${canAddNew?"Item not in the list? Type its name and press + Add — it is saved as a <b>NEW item request</b>.":""}</div>
+    <table class="stack lines"><thead><tr><th>Item</th><th class="n">${t==="dc"?"Give now":"Qty"}</th>${showStock?"<th>Stock</th>":""}${R?`<th class="n">Rate</th><th class="n">Amount</th>`:""}<th></th></tr></thead><tbody>
+      ${rows||`<tr><td colspan="${2+(showStock?1:0)+(R?2:0)+1}" class="muted" style="text-align:center">No items added.</td></tr>`}</tbody></table>
+    ${check}
     ${R&&Ls.length?`<div class="total">Total <b>${fmtM2(total)}</b></div>`:""}
-    <div class="row savebar"><button class="b" id="msave" onclick="mSave('${t}')" ${Ls.length?"":"disabled"}>${C.save} (${Ls.length} item${Ls.length===1?"":"s"})</button>
+    <div class="row savebar"><button class="b" id="msave" onclick="${t==="dc"?"mReview()":`mSave('${t}')`}" ${Ls.length?"":"disabled"}>${t==="dc"?"Review DC →":C.save} (${Ls.length} item${Ls.length===1?"":"s"})</button>
       ${Ls.length?`<button class="b2" onclick="mClear('${t}')">Clear</button>`:""}</div>
-  </div>${recentList(8)}`;
+  </div>${t==="bom"?pend:""}${recentList(8)}`;
 }
+const tag = (s,c) => `<span class="tg ${c||""}">${esc(s)}</span>`;
+const canDC = () => MODE!=="gsheet-api" || S.role==="admin" || S.role==="manager";
+const roleLabel = r => ({admin:"Admin",manager:"Manager",staff:"Staff"})[r]||"Staff";
+const entryTabs = () => ENTRY_TABS.filter(k=>k!=="dc"||canDC());
+function lineName(x){ const it=itemById(x.item_id); return it ? it.name : (x.item_name||"?"); }
+// ---------- BOM requisitions: status, what is pending, can a DC be made
+function bomDocs(){
+  const tx=S.d.transactions, docs={}, issued={};
+  tx.filter(x=>x.type==="dc"&&x.against).forEach(x=>{ const k=x.against+"|"+x.item_id; issued[k]=(issued[k]||0)+num(x.qty); });
+  tx.filter(x=>x.type==="bom").forEach(x=>{ const k=x.batch_id||("id"+x.id); (docs[k]||(docs[k]={key:k,ref:x.ref,party:x.party,date:x.tx_date,loc:x.location_id,notes:x.notes,by:x.created_by,lines:[]})).lines.push(x); });
+  return Object.values(docs).map(d=>{ const rows=[], by={};
+    d.lines.forEach(x=>{ const it=itemById(x.item_id);
+      if(!it){ rows.push({tx:x,item_id:null,name:x.item_name||"?",unit:"",req:num(x.qty),issued:0,rem:num(x.qty),avail:0,canGive:0,isNew:true}); return; }
+      if(!by[it.id]){ by[it.id]={tx:x,item_id:it.id,name:it.name,sku:it.sku,unit:it.unit||"",req:0,wasNew:!!x.item_name,isNew:false}; rows.push(by[it.id]); } by[it.id].req+=num(x.qty); });
+    Object.values(by).forEach(r=>{ const it=itemById(r.item_id); r.issued=issued[d.key+"|"+r.item_id]||0; r.rem=Math.max(0,Math.round((r.req-r.issued)*1000)/1000); r.avail=Math.max(0,it.loc[d.loc]||0); r.canGive=Math.min(r.rem,r.avail); });
+    const open=rows.filter(r=>r.rem>0), known=open.filter(r=>!r.isNew);
+    const status = !open.length ? "Completed" : rows.some(r=>r.issued>0) ? "Partially issued" : "Pending";
+    const stock = !open.length ? "" : (known.length===open.length && known.every(r=>r.canGive>=r.rem)) ? "Full" : known.some(r=>r.canGive>0) ? "Partial" : "None";
+    return {...d, rows, status, stock, newCount:rows.filter(r=>r.isNew).length}; })
+   .sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.ref||"").localeCompare(String(a.ref||"")));
+}
+const statusTag = s => tag(s, {"Completed":"g","Partially issued":"o","Pending":"b"}[s]);
+const stockTag = s => s ? tag({Full:"✓ DC possible (full)",Partial:"⚠ DC possible (part)",None:"✗ No stock"}[s], {Full:"g",Partial:"o",None:"r"}[s]) : "";
+function bomListCard(t){
+  let docs=bomDocs(); const onlyOpen = t==="dc" || !S.bomAll;
+  if(onlyOpen) docs=docs.filter(d=>d.status!=="Completed");
+  if(t==="dc" && !docs.length) return "";
+  const rows=docs.slice(0,60).map(d=>{ const open=S.bomOpen===d.key;
+    return `<tr class="${open?"sel":""}"><td data-l="BOM"><b>${esc(d.ref||"—")}</b><div class="muted">${fmtD(d.date)}${d.by?" · "+esc(d.by):""}</div></td><td data-l="Client">${esc(d.party||"")}<div class="muted">${esc(locName(d.loc))}</div></td>
+      <td data-l="Items">${d.rows.length}${d.newCount?` ${tag(d.newCount+" NEW","r")}`:""}</td><td data-l="Status">${statusTag(d.status)}</td><td data-l="Stock">${stockTag(d.stock)}</td>
+      <td class="act"><button class="b2 sm" onclick="S.bomOpen=${open?"null":`'${esc(d.key)}'`};render()">${open?"Hide":"View"}</button>
+        <button class="b2 sm" onclick="makePdf('${esc(d.key)}')">PDF</button>
+        ${canDC()&&d.status!=="Completed"?`<button class="b sm" ${d.stock==="None"?'disabled title="Nothing in stock for this BOM yet"':""} onclick="startBomDc('${esc(d.key)}')">Create DC</button>`:""}</td></tr>
+      ${open?`<tr class="detail"><td colspan="6">${bomDetail(d)}</td></tr>`:""}`; }).join("");
+  return `<div class="card"><div class="row" style="justify-content:space-between;align-items:center;margin:0 0 6px"><h2 style="margin:0">${t==="dc"?"Pending BOM Requisitions":"BOM Requisitions"}</h2>
+    ${t==="bom"?`<label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${S.bomAll?"checked":""} onchange="S.bomAll=this.checked;render()"> Show completed</label>`:""}</div>
+    ${t==="dc"?`<p class="muted" style="margin-top:0">Click <b>Create DC</b> to make a draft from a requisition. You can edit it and will see a review before it is final.</p>`:""}
+    ${rows?`<table class="stack bomlist"><thead><tr><th>BOM</th><th>Client / Project</th><th>Items</th><th>Status</th><th>Stock</th><th></th></tr></thead><tbody>${rows}</tbody></table>`:`<p class="muted">No ${onlyOpen?"pending ":""}BOM requisitions.</p>`}
+    ${!canDC()&&t==="bom"?`<p class="muted">Delivery Challans are created by the Admin or Warehouse Manager.</p>`:""}</div>`;
+}
+function bomDetail(d){
+  return `<table class="stack inner"><thead><tr><th>Item</th><th class="n">Requested</th><th class="n">Issued</th><th class="n">Pending</th><th class="n">In stock</th><th></th></tr></thead><tbody>
+  ${d.rows.map(r=> r.isNew ? `<tr class="newreq"><td data-l="Item"><b>${esc(r.name)}</b> ${tag("NEW REQUEST","r")}<div class="muted">Not in the item list</div></td><td data-l="Requested" class="n">${fmtN(r.req)}</td><td data-l="Issued" class="n">0</td><td data-l="Pending" class="n">${fmtN(r.rem)}</td><td data-l="In stock" class="n">—</td>
+      <td>${isAdmin()?`<form class="addnew" onsubmit="addNewItem(event,${r.tx.id})"><input name="sku" placeholder="SKU" value="${esc(suggestSku())}" required><input name="unit" placeholder="Unit" value="Nos" required><button class="b sm">Add to item list</button></form>`:`<span class="muted">Admin to add</span>`}</td></tr>`
+    : `<tr><td data-l="Item">${esc(r.name)}${r.wasNew?` ${tag("was new request","gr")}`:""}<div class="muted">${esc(r.sku||"")}</div></td><td data-l="Requested" class="n">${fmtN(r.req)} ${esc(r.unit)}</td><td data-l="Issued" class="n">${fmtN(r.issued)}</td><td data-l="Pending" class="n"><b>${fmtN(r.rem)}</b></td><td data-l="In stock" class="n">${fmtN(r.avail)}</td>
+      <td data-l="Status">${r.rem<=0?tag("✓ Issued","g"):r.canGive>=r.rem?tag("✓ Can give","g"):r.canGive>0?tag(`Part · ${fmtN(r.canGive)}`,"o"):tag("✗ No stock","r")}</td></tr>`).join("")}</tbody></table>
+  ${d.notes?`<p class="muted" style="margin:6px 0 0">Remarks: ${esc(d.notes)}</p>`:""}`;
+}
+function suggestSku(){ let n=0; S.d.items.forEach(i=>{ const m=String(i.sku).match(/^NEW-(\d+)$/i); if(m) n=Math.max(n,+m[1]); }); return "NEW-"+String(n+1).padStart(3,"0"); }
+async function addNewItem(e,txId){ e.preventDefault(); const f=e.target, b=f.querySelector("button"); const tx=S.d.transactions.find(x=>x.id===txId); if(!tx) return;
+  const sku=f.sku.value.trim(), unit=f.unit.value.trim(); if(!sku) return toast("Enter a SKU",1);
+  b.disabled=true;
+  try{ const saved=await DB.insert("items",{sku,name:tx.item_name,unit,category:"New requests",type:"Product",unit_cost:0,sell_price:0,reorder_level:0,reorder_qty:0,active:true});
+    const id=saved&&saved[0]&&saved[0].id; if(!id) throw new Error("Item was added but its id was not returned — refresh and try again.");
+    const same=S.d.transactions.filter(x=>x.type==="bom"&&x.item_id==null&&x.item_name===tx.item_name&&(x.batch_id||x.id)===(tx.batch_id||tx.id));
+    for(const x of same) await DB.update("transactions",x.id,{item_id:id});
+    await reload(); render(); toast(`"${tx.item_name}" added to the item list as ${sku}. You can now order / purchase it and issue it on a DC.`);
+  }catch(err){ toast(err.message,1); b.disabled=false; } }
+function startBomDc(key){ const d=bomDocs().find(x=>x.key===key); if(!d) return;
+  if(S.lines.dc&&S.lines.dc.length&&!S.hdr.dc?.against){ /* replace an unrelated draft */ }
+  S.hdr.dc={tx_date:today(),location_id:d.loc,party:d.party||"",ref:"",notes:("Against BOM "+(d.ref||fmtD(d.date))).slice(0,200),against:d.key};
+  S.lines.dc=d.rows.filter(r=>!r.isNew&&r.rem>0).map(r=>({item_id:r.item_id,qty:r.canGive,rate:0,req:r.rem}));
+  S.entryType="dc"; S.tab="entry"; S.review=null; S.lastDoc=null; S.bomOpen=null; render(); window.scrollTo(0,0);
+  const short=d.rows.filter(r=>!r.isNew&&r.rem>0&&r.canGive<r.rem).length;
+  toast(`Draft DC from ${d.ref} — ${S.lines.dc.length} item${S.lines.dc.length===1?"":"s"}${short?`, ${short} short of stock (set to what is available)`:""}`); }
+function cancelBomDc(){ S.hdr.dc=null; S.lines.dc=[]; S.review=null; render(); }
+function mQty(t,k,v){ const l=mLines(t)[k]; if(!l) return; const q=Math.max(0,num(v)); l.qty=Math.round(q*1000)/1000; S.lastDoc=null; render(); }
+// ---------- DC: review before final submit
+function mReview(){ const H=mHdr("dc"), Ls=mLines("dc");
+  if(!String(H.party).trim()) return toast("Enter the client / site",1);
+  if(!H.tx_date) return toast("Choose a date",1);
+  if(!Ls.some(l=>num(l.qty)>0)) return toast("Every quantity is 0 — enter what you are giving",1);
+  S.review={dc:true}; render(); window.scrollTo(0,0); }
+function vReview(){ const H=mHdr("dc"), Ls=mLines("dc"), loc=+H.location_id; const d=H.against?bomDocs().find(x=>x.key===H.against):null;
+  const give=Ls.filter(l=>num(l.qty)>0), need={}; give.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+num(l.qty));
+  const rows=give.map(l=>{ const it=itemById(l.item_id), have=it.loc[loc]||0, after=have-need[l.item_id], over=l.req!=null&&num(l.qty)>l.req;
+    return `<tr><td data-l="Item">${esc(it.name)}<div class="muted">${esc(it.sku)}</div></td><td data-l="Giving" class="n"><b>${fmtN(l.qty)}</b> ${esc(it.unit||"")}</td>
+      ${d?`<td data-l="Requested" class="n">${fmtN(l.req??0)}${over?` ${tag("more than requested","o")}`:""}</td>`:""}
+      <td data-l="In stock" class="n">${fmtN(have)}</td><td data-l="Stock after" class="n" style="${after<0?"color:var(--red);font-weight:700":""}">${fmtN(after)}</td></tr>`; }).join("");
+  const notGiven=[]; if(d){ d.rows.forEach(r=>{ if(r.rem<=0) return; const g=r.isNew?0:give.filter(l=>l.item_id===r.item_id).reduce((s,l)=>s+num(l.qty),0); const left=Math.max(0,r.rem-g); if(left>0) notGiven.push({r,left}); }); }
+  const short=Object.keys(need).some(id=>(itemById(+id).loc[loc]||0)<need[id]);
+  return `<div class="card review"><h2>Review Delivery Challan</h2><p class="muted" style="margin-top:-4px">Check everything. The DC is created only when you press <b>Confirm &amp; create DC</b>.</p>
+    <div class="kv"><div><span>DC no.</span><b>${esc(nextDocRef("dc"))} (automatic)</b></div><div><span>Date</span><b>${fmtD(H.tx_date)}</b></div><div><span>Client / Site</span><b>${esc(H.party)}</b></div><div><span>From</span><b>${esc(locName(loc))}</b></div>${d?`<div><span>Against</span><b>${esc(d.ref||"BOM")}</b></div>`:""}${H.notes?`<div><span>Remarks</span><b>${esc(H.notes)}</b></div>`:""}</div>
+    <h3>Items going out (${give.length})</h3>
+    <table class="stack lines"><thead><tr><th>Item</th><th class="n">Giving</th>${d?'<th class="n">Requested</th>':""}<th class="n">In stock</th><th class="n">Stock after</th></tr></thead><tbody>${rows}</tbody></table>
+    ${short?`<div class="hint" style="margin-top:10px;border-color:#feb2b2;background:#fff5f5">${tag("Not enough stock","r")} Some items will go below zero. Go back and reduce them, or confirm anyway.</div>`:""}
+    ${notGiven.length?`<h3>Not given now — stays pending on ${esc(d.ref||"the BOM")}</h3><ul class="pendlist">${notGiven.map(x=>`<li>${esc(x.r.name)} — ${fmtN(x.left)} ${esc(x.r.unit||"")} ${x.r.isNew?tag("NEW REQUEST","r"):""}</li>`).join("")}</ul>`:""}
+    <div class="row savebar"><button class="b2" onclick="S.review=null;render()">← Edit</button><button class="b" id="msave" onclick="mSave('dc')">✓ Confirm &amp; create DC</button></div></div>`; }
 function mFromDoc(t,key){ if(!key) return; const M=DOC_META[t]; const g=docGroups(M.src).find(x=>x.key===key); if(!g) return; const H=mHdr(t);
   H.party=g.party||H.party; if(g.loc) H.location_id=g.loc; H.notes=(M.srcNote+(g.ref||fmtD(g.date))+(H.notes?" · "+H.notes:"")).slice(0,200);
   const Ls=mLines(t); g.lines.forEach(x=>{ if(!itemById(x.item_id)) return; const rate=M.rate?num(x.unit_cost):0; const ex=Ls.find(l=>l.item_id===x.item_id&&num(l.rate)===rate);
@@ -417,36 +547,46 @@ function mHdrInput(t,e){ const H=mHdr(t), el=e.target; if(!el.name) return; cons
 function mItemPicked(t,inp){ const it=findItemByLabel(inp.value); const h=$("#mhint"); if(!it){ h.textContent=""; return; }
   const H=mHdr(t); h.innerHTML=`${esc(it.name)} — stock ${S.d.locations.map(l=>`${esc(l.name)}: <b>${fmtN(it.loc[l.id]||0)}</b>`).join(" · ")} ${esc(it.unit||"")} ${pill(it.status)}`;
   const r=$("#ml").rate; if(r && !r.value && num(it.unit_cost)) r.value=it.unit_cost; }
-function mAdd(e,t){ e.preventDefault(); const f=e.target, it=findItemByLabel(f.item.value); if(!it) return toast("Choose an item from the list",1);
+async function mAdd(e,t){ e.preventDefault(); const f=e.target, it=findItemByLabel(f.item.value);
   const q=num(f.qty.value); if(!(q>0)) return toast("Enter a quantity",1);
+  if(!it){ const name=f.item.value.trim();
+    if(t!=="bom" || !name) return toast("Choose an item from the list",1);
+    if(!(await ask(`"${name}" is not in the item list.\n\nAdd it as a NEW item request? It will be highlighted so the Admin can add it to the item list.`,"Add as new request"))) return;
+    const Ls=mLines(t), ex=Ls.find(l=>!l.item_id&&String(l.item_name).toLowerCase()===name.toLowerCase());
+    if(ex) ex.qty=Math.round((ex.qty+q)*1000)/1000; else Ls.push({item_id:null,item_name:name.slice(0,200),qty:q,rate:0});
+    S.lastDoc=null; render(); const nf=$("#ml"); if(nf) nf.item.focus(); return; }
   const rate=f.rate?num(f.rate.value):0; const Ls=mLines(t);
   const ex=Ls.find(l=>l.item_id===it.id && (!DOC_META[t].rate||num(l.rate)===rate));
+  if(t==="dc" && S.hdr.dc && S.hdr.dc.against && !ex){ Ls.push({item_id:it.id,qty:q,rate,req:0}); S.lastDoc=null; render(); const nf=$("#ml"); if(nf) nf.item.focus(); return; }
   if(ex) ex.qty=Math.round((ex.qty+q)*1000)/1000; else Ls.push({item_id:it.id,qty:q,rate});
   S.lastDoc=null; render(); const nf=$("#ml"); if(nf) nf.item.focus(); }
 function mDel(t,k){ mLines(t).splice(k,1); render(); }
 async function mClear(t){ if(await ask("Remove all items from this list?","Clear")){ S.lines[t]=[]; render(); } }
-async function mSave(t){ const H=mHdr(t), Ls=mLines(t), C=MULTI[t], M=DOC_META[t], P=t==="purchase"; const btn=$("#msave");
-  if(!Ls.length) return toast("Add at least one item",1);
+async function mSave(t){ const H=mHdr(t), C=MULTI[t], M=DOC_META[t], P=t==="purchase"; const btn=$("#msave");
+  const Ls=mLines(t).filter(l=>num(l.qty)>0);
+  if(!Ls.length) return toast(mLines(t).length?"Every quantity is 0 — enter a quantity":"Add at least one item",1);
   if(!String(H.party).trim()) return toast(M.vendor?"Enter the vendor":"Enter the client / site",1);
   if(P && !String(H.ref).trim()) return toast("Enter the invoice number",1);
   if(!H.tx_date) return toast("Choose a date",1);
+  if(Ls.some(l=>!l.item_id) && t!=="bom") return toast("Only a BOM Requisition can have new (unlisted) items",1);
   const loc=+H.location_id;
   if(P){ const dup=S.d.transactions.some(x=>x.type==="purchase"&&String(x.ref||"").trim().toLowerCase()===H.ref.trim().toLowerCase()&&String(x.party||"").trim().toLowerCase()===H.party.trim().toLowerCase());
     if(dup && !(await ask(`Invoice ${H.ref} from ${H.party} is already entered.\n\nSave it again anyway?`,"Save anyway"))) return; }
   if(M.out && (IS_API||IS_GAS||LIVE)){ try{ await reload(); _lastLoad=Date.now(); }catch(e){} }
-  if(M.out){ const need={}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
+  if(M.out){ const need={}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+num(l.qty));
     const short=Object.entries(need).filter(([id,q])=>(itemById(+id).loc[loc]||0)<q).map(([id,q])=>{ const it=itemById(+id); return `${it.name}: need ${fmtN(q)}, have ${fmtN(it.loc[loc]||0)}`; });
     if(short.length && !(await ask("Not enough stock at "+locName(loc)+":\n\n"+short.join("\n")+"\n\nSave anyway? Stock will go below zero.","Save anyway"))) return; }
-  const batch=uuid();
-  const rows=Ls.map(l=>{ const it=itemById(l.item_id); return {tx_date:H.tx_date,type:t,item_id:l.item_id,location_id:loc,qty:l.qty,unit_cost:M.rate?num(l.rate):num(it.unit_cost),party:H.party.trim(),ref:C.auto?null:(H.ref.trim()||null),notes:H.notes.trim()||null,batch_id:batch}; });
-  btn.disabled=true; btn.textContent="Saving…";
+  const batch=uuid(), against=t==="dc"&&H.against?H.against:null;
+  const rows=Ls.map(l=>{ const it=itemById(l.item_id); return {tx_date:H.tx_date,type:t,item_id:it?l.item_id:null,item_name:it?null:l.item_name,location_id:loc,qty:num(l.qty),unit_cost:M.rate?num(l.rate):num(it?it.unit_cost:0),party:H.party.trim(),ref:C.auto?null:(H.ref.trim()||null),notes:H.notes.trim()||null,batch_id:batch,against}; });
+  const label=btn?btn.textContent:""; if(btn){ btn.disabled=true; btn.textContent="Saving…"; }
   try{ const saved=await DB.insert("transactions", rows); const docNo=(C.auto?((saved&&saved[0]&&saved[0].ref)||""):H.ref.trim());
     if(P && isAdmin()){ for(const l of Ls){ const it=itemById(l.item_id); if(num(l.rate)>0 && num(l.rate)!==num(it.unit_cost)) await DB.update("items", it.id, {unit_cost:num(l.rate)}); } }
-    const msg=`${C.title}${docNo?" "+docNo:""} saved — ${Ls.length} item${Ls.length===1?"":"s"}${M.rate?", "+fmtM2(Ls.reduce((s,l)=>s+l.qty*num(l.rate),0)):""}${t==="bom"||t==="po"?" (no stock change)":""}`;
+    const nNew=Ls.filter(l=>!l.item_id).length;
+    const msg=`${C.title}${docNo?" "+docNo:""} saved — ${Ls.length} item${Ls.length===1?"":"s"}${M.rate?", "+fmtM2(Ls.reduce((s,l)=>s+num(l.qty)*num(l.rate),0)):""}${t==="bom"||t==="po"?" (no stock change)":""}${nNew?` · ${nNew} new item request${nNew>1?"s":""}`:""}`;
     S.lastDoc={type:t,batch,ref:docNo,n:Ls.length};
-    S.lines[t]=[]; H.ref=""; H.notes=""; if(!M.vendor) H.party="";
+    S.lines[t]=[]; H.ref=""; H.notes=""; if(!M.vendor) H.party=""; if(t==="dc"){ delete H.against; S.review=null; }
     await reload(); render(); toast(msg); window.scrollTo(0,0);
-  }catch(err){ toast(err.message,1); btn.disabled=false; btn.textContent=C.save; } }
+  }catch(err){ toast(err.message,1); if(btn){ btn.disabled=false; btn.textContent=label; } } }
 
 // ---------------- PDF documents (jsPDF, loaded on first use)
 let _pdfLib=null;
@@ -475,7 +615,7 @@ async function makePdf(batch){
   const head=[["#","Item","SKU","Unit","Qty"].concat(M.rate?["Rate (Rs.)","Amount (Rs.)"]:[])];
   let tq=0, ta=0;
   const body=lines.map((x,i)=>{ const it=itemById(x.item_id)||{}; const q=num(x.qty); tq+=q; const a=q*num(x.unit_cost); ta+=a;
-    return [String(i+1), it.name||"?", it.sku||"", it.unit||"", pdfN(q)].concat(M.rate?[pdfM(x.unit_cost), pdfM(a)]:[]); });
+    return [String(i+1), it.name||((x.item_name||"?")+"  [NEW ITEM REQUEST]"), it.sku||"", it.unit||"", pdfN(q)].concat(M.rate?[pdfM(x.unit_cost), pdfM(a)]:[]); });
   const units=new Set(lines.map(x=>(itemById(x.item_id)||{}).unit||"")); const oneUnit=units.size===1;
   const foot=[["","Total","","",oneUnit?pdfN(tq):""].concat(M.rate?["",pdfM(ta)]:[])];
   doc.autoTable({ startY:y, head, body, foot, theme:"grid", margin:{left:L,right:14},
@@ -525,7 +665,7 @@ function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
   const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : ["po","purchase","dc","sret","pret"].includes(t.type) ? (num(t.unit_cost)?fmtM2(q*num(t.unit_cost)):"") : "";
   const where = t.type==="transfer" ? `${esc(locName(t.location_id))} → ${esc(locName(t.to_location_id))}` : esc(locName(t.location_id));
   const sign = OUT_TYPES.includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(["transfer","bom","po"].includes(t.type)?"":"+");
-  return `<tr><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span></td><td>${it?esc(it.name):"?"}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':t.type==="po"?' <span class="muted">(ordered)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
+  return `<tr><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span></td><td>${it?esc(it.name):esc(t.item_name||"?")+" "+tag("NEW REQUEST","r")}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':t.type==="po"?' <span class="muted">(ordered)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
   <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}${DOC_META[t.type]&&t.batch_id?` · <button class="lnk" onclick="makePdf('${esc(t.batch_id)}')">PDF</button>`:""}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
 function recentList(n){ const r=[...S.d.transactions].filter(t=>t.type!=="consume").sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
   return `<div class="card"><h2>Last ${n} entries</h2><div class="tw"><table class="stack tx"><thead><tr><th>Date · Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr></thead><tbody>${r.map(t=>txRow(t,true)).join("")}</tbody></table></div></div>`; }
@@ -723,7 +863,7 @@ async function login(e){ e.preventDefault(); const f=e.target; const b=f.querySe
   const {data,error}=await sb.auth.signInWithPassword({email:f.email.value.trim(),password:f.pw.value}); b.disabled=false;
   if(error) return toast(error.message==="Invalid login credentials"?"Wrong email or password":error.message,1);
   S.user=data.user.email; try{ await reload(); render(); }catch(err){ toast(err.message,1); } }
-function resetSession(){ S.hdr={}; S.lines={}; S.entryType="dc"; S.tab="dash"; S.h={type:"",q:"",from:"",to:"",loc:""}; }
+function resetSession(){ S.review=null; S.bomOpen=null; S.hdr={}; S.lines={}; S.entryType="dc"; S.tab="dash"; S.h={type:"",q:"",from:"",to:"",loc:""}; }
 async function logout(){ resetSession(); if(IS_API){ const a=getAuth(); setAuth(null); showPinLogin(); try{ await apiPost({op:"logout",token:a&&a.token}); }catch(_){} return; } await sb.auth.signOut(); location.reload(); }
 async function resetDemo(){ if(await ask("Reset demo data back to the sample?","Reset")){ Local.reset(); location.reload(); } }
 
