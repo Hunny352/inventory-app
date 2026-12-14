@@ -74,8 +74,8 @@ The anon key is safe to publish: row-level security in `supabase-setup.sql` allo
 2. **Items:** add items one at a time, or use **Setup → Import items from CSV** for hundreds at once.
    Click **Download template** for the right columns. An `opening_qty` column loads your current stock.
 3. **+ New Entry:**
-   - **Delivery Challan** — material going out to a client / site: warehouse, client, DC no., date, then add items + qty → Save. **Stock goes down.** Can copy items from a BOM Requisition.
-   - **BOM Requisition** — material required for a client / project. **Request only — stock does not change.**
+   - **Delivery Challan** — material going out to a client / site: warehouse, client, date (DC no. is automatic: DC-0001, DC-0002…), then add items + qty → Save. **Stock goes down.** Can copy items from a BOM Requisition.
+   - **BOM Requisition** — material required for a client / project (BOM no. automatic: BOM-0001…). **Request only — stock does not change.**
    - **Purchase** — one supplier invoice: vendor, invoice no., date, warehouse, items with qty + rate → Save. **Stock goes up**; item unit cost updates to the latest rate (Admin).
    - Transfer, Adjustment, Production as before. (Sales was removed.)
    - Works on phones: one-column forms, large buttons, card layout for lists.

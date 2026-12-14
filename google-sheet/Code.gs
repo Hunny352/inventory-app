@@ -386,8 +386,28 @@ function insert_(t, rows) {
     ctx[t].push(r);
     return r;
   });
+  if (t === 'transactions') assignDocNumbers_(recs, tbl.rows);
   writeRows_(tbl.sh, t, recs, tbl.sh.getLastRow() + 1);
   return recs;
+}
+
+// Auto document numbers: DC-0001…, BOM-0001… (one number per saved document / batch).
+var DOC_PREFIX = { dc: 'DC-', bom: 'BOM-' };
+function assignDocNumbers_(recs, existing) {
+  var max = {};
+  Object.keys(DOC_PREFIX).forEach(function (type) {
+    var re = new RegExp('^' + DOC_PREFIX[type] + '(\\d+)$', 'i');
+    max[type] = 0;
+    existing.forEach(function (x) { var m = x.type === type && String(x.ref || '').trim().match(re); if (m) max[type] = Math.max(max[type], Number(m[1])); });
+  });
+  var byBatch = {};
+  recs.forEach(function (r) {
+    var p = DOC_PREFIX[r.type];
+    if (!p || (r.ref && String(r.ref).trim())) return;
+    var key = r.type + '|' + (r.batch_id || ('row' + r.id));
+    if (!byBatch[key]) { max[r.type] += 1; byBatch[key] = p + ('0000' + max[r.type]).slice(-4); }
+    r.ref = byBatch[key];
+  });
 }
 
 function update_(t, id, patch) {

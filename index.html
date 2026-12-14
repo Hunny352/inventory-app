@@ -146,7 +146,7 @@ const Local = {
   async init(){ this.data=this.load(); },
   async all(t){ return JSON.parse(JSON.stringify(this.data[t])); },
   nextId(t){ return this.data[t].reduce((m,r)=>Math.max(m,r.id),0)+1; },
-  async insert(t, rows){ rows=[].concat(rows); const out=[]; for(const r of rows){ const rec={...r,id:this.nextId(t),created_at:new Date().toISOString()}; if(t==="transactions") rec.created_by=rec.created_by||"demo"; this.check(t,rec); this.data[t].push(rec); out.push(rec);} this.save(this.data); return out; },
+  async insert(t, rows){ rows=[].concat(rows); const out=[]; if(t==="transactions") assignDocNumbers(rows, this.data.transactions); for(const r of rows){ const rec={...r,id:this.nextId(t),created_at:new Date().toISOString()}; if(t==="transactions") rec.created_by=rec.created_by||"demo"; this.check(t,rec); this.data[t].push(rec); out.push(rec);} this.save(this.data); return out; },
   async update(t,id,patch){ const r=this.data[t].find(x=>x.id===id); const nr={...r,...patch}; this.check(t,nr,id); Object.assign(r,patch); this.save(this.data); },
   async remove(t,ids){ ids=[].concat(ids); if(t==="items"&&this.data.transactions.some(x=>ids.includes(x.item_id))) throw new Error("This item has transactions — it can't be deleted. Mark it inactive instead.");
     if(t==="locations"&&this.data.transactions.some(x=>ids.includes(x.location_id)||ids.includes(x.to_location_id))) throw new Error("This location has transactions — it can't be deleted.");
@@ -318,6 +318,12 @@ function vEntry(){
     ${t==="production"?`<p class="muted">Only items that have a Bill of Materials appear here (Setup → Bill of Materials). Materials are deducted automatically from the same location.</p>`:""}
   </div>${recentList(8)}`;
 }
+// ---------------- auto document numbers (server assigns in Google Sheet mode; same rule here for preview/demo)
+const DOC_PREFIX={dc:"DC-",bom:"BOM-"};
+function nextDocRef(type, txs){ const p=DOC_PREFIX[type]; if(!p) return ""; const re=new RegExp("^"+p+"(\\d+)$","i"); let mx=0;
+  (txs||S.d.transactions).forEach(x=>{ const m=x.type===type&&String(x.ref||"").trim().match(re); if(m) mx=Math.max(mx,+m[1]); }); return p+String(mx+1).padStart(4,"0"); }
+function assignDocNumbers(rows, txs){ const given={}; rows.forEach(r=>{ if(!DOC_PREFIX[r.type]||(r.ref&&String(r.ref).trim())) return; const k=r.type+"|"+(r.batch_id||r.id);
+  if(!given[k]){ given[k]=nextDocRef(r.type, txs.concat(rows.filter(x=>x.ref))); } r.ref=given[k]; }); }
 // ---------------- multi-item entry: BOM Issue / Purchase invoice
 const itemLabel = i => `${i.sku} — ${i.name}`;
 function findItemByLabel(v){ v=String(v||"").trim(); if(!v) return null; const sku=v.split(" — ")[0].trim().toLowerCase();
@@ -325,8 +331,8 @@ function findItemByLabel(v){ v=String(v||"").trim(); if(!v) return null; const s
 function mHdr(t){ return S.hdr[t]||(S.hdr[t]={tx_date:today(),location_id:(S.d.locations[0]||{}).id,party:"",ref:"",notes:""}); }
 function mLines(t){ return S.lines[t]||(S.lines[t]=[]); }
 const MULTI = {
-  dc:{title:"Delivery Challan", sub:"Material going out to a client / site — stock goes down", wh:"Warehouse (stock out)", party:"Client / Site *", partyPh:"Select or type client", ref:"DC no.", refPh:"e.g. DC-101", date:"DC date", notes:"Vehicle no., site address, terms…", save:"Save Delivery Challan"},
-  bom:{title:"BOM Requisition", sub:"Material required for a client / project — request only, stock does not change", wh:"Warehouse (for reference)", party:"Client / Project *", partyPh:"Select or type client", ref:"BOM / Requisition no.", refPh:"e.g. BOM-021", date:"Date", notes:"Site, project, terms…", save:"Save BOM Requisition"},
+  dc:{title:"Delivery Challan", sub:"Material going out to a client / site — stock goes down", wh:"Warehouse (stock out)", party:"Client / Site *", partyPh:"Select or type client", ref:"DC no. (automatic)", refPh:"", auto:true, date:"DC date", notes:"Vehicle no., site address, terms…", save:"Save Delivery Challan"},
+  bom:{title:"BOM Requisition", sub:"Material required for a client / project — request only, stock does not change", wh:"Warehouse (for reference)", party:"Client / Project *", partyPh:"Select or type client", ref:"BOM no. (automatic)", refPh:"", auto:true, date:"Date", notes:"Site, project, terms…", save:"Save BOM Requisition"},
   purchase:{title:"Purchase invoice", sub:"One supplier invoice with many items — stock goes up", wh:"Warehouse (stock in)", party:"Vendor / Supplier *", partyPh:"Select or type vendor", ref:"Invoice no. *", refPh:"e.g. INV-1045", date:"Invoice date", notes:"PO no., transport, terms…", save:"Save purchase invoice"}
 };
 function bomGroups(){ const g={}; S.d.transactions.filter(x=>x.type==="bom").forEach(x=>{ const k=x.batch_id||("id"+x.id); (g[k]||(g[k]={key:k,ref:x.ref,party:x.party,date:x.tx_date,loc:x.location_id,lines:[]})).lines.push(x); });
@@ -349,7 +355,7 @@ function vMulti(t){
     <form class="form" id="mh" oninput="mHdrInput('${t}',event)" onchange="mHdrInput('${t}',event)" onsubmit="event.preventDefault()">
       <label>${C.wh}<select name="location_id">${locOptions(H.location_id)}</select></label>
       <label>${C.party}<input name="party" list="mparties" value="${esc(H.party)}" placeholder="${C.partyPh}" autocomplete="off"><datalist id="mparties">${parties.map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label>
-      <label>${C.ref}<input name="ref" value="${esc(H.ref)}" placeholder="${C.refPh}"></label>
+      <label>${C.ref}${C.auto?`<input value="${esc(nextDocRef(t))}" readonly tabindex="-1" style="background:#f7f9fc;color:#4a5568" title="Assigned automatically when you save">`:`<input name="ref" value="${esc(H.ref)}" placeholder="${C.refPh}">`}</label>
       <label>${C.date}<input type="date" name="tx_date" value="${esc(H.tx_date)}"></label>
       <label class="wide">Remarks<input name="notes" value="${esc(H.notes)}" placeholder="${C.notes}"></label>
     </form>
@@ -395,14 +401,12 @@ async function mSave(t){ const H=mHdr(t), Ls=mLines(t), P=t==="purchase", C=MULT
   if(t==="dc"){ const need={}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
     const short=Object.entries(need).filter(([id,q])=>(itemById(+id).loc[loc]||0)<q).map(([id,q])=>{ const it=itemById(+id); return `${it.name}: need ${fmtN(q)}, have ${fmtN(it.loc[loc]||0)}`; });
     if(short.length && !(await ask("Not enough stock at "+locName(loc)+":\n\n"+short.join("\n")+"\n\nSave anyway? Stock will go below zero.","Save anyway"))) return; }
-  if(t==="dc" && H.ref.trim()){ const dup=S.d.transactions.some(x=>x.type==="dc"&&String(x.ref||"").trim().toLowerCase()===H.ref.trim().toLowerCase());
-    if(dup && !(await ask(`DC no. ${H.ref} is already used.\n\nSave anyway?`,"Save anyway"))) return; }
   const batch=uuid();
-  const rows=Ls.map(l=>{ const it=itemById(l.item_id); return {tx_date:H.tx_date,type:t,item_id:l.item_id,location_id:loc,qty:l.qty,unit_cost:P?num(l.rate):num(it.unit_cost),party:H.party.trim(),ref:H.ref.trim()||null,notes:H.notes.trim()||null,batch_id:batch}; });
+  const rows=Ls.map(l=>{ const it=itemById(l.item_id); return {tx_date:H.tx_date,type:t,item_id:l.item_id,location_id:loc,qty:l.qty,unit_cost:P?num(l.rate):num(it.unit_cost),party:H.party.trim(),ref:C.auto?null:(H.ref.trim()||null),notes:H.notes.trim()||null,batch_id:batch}; });
   btn.disabled=true; btn.textContent="Saving…";
-  try{ await DB.insert("transactions", rows);
+  try{ const saved=await DB.insert("transactions", rows); const docNo=(C.auto?((saved&&saved[0]&&saved[0].ref)||""):H.ref.trim());
     if(P && isAdmin()){ for(const l of Ls){ const it=itemById(l.item_id); if(num(l.rate)>0 && num(l.rate)!==num(it.unit_cost)) await DB.update("items", it.id, {unit_cost:num(l.rate)}); } }
-    const msg=`${C.title}${H.ref?" "+H.ref:""} saved — ${Ls.length} item${Ls.length===1?"":"s"}${P?", "+fmtM2(Ls.reduce((s,l)=>s+l.qty*num(l.rate),0)):""}${t==="bom"?" (no stock change)":""}`;
+    const msg=`${C.title}${docNo?" "+docNo:""} saved — ${Ls.length} item${Ls.length===1?"":"s"}${P?", "+fmtM2(Ls.reduce((s,l)=>s+l.qty*num(l.rate),0)):""}${t==="bom"?" (no stock change)":""}`;
     S.lines[t]=[]; H.ref=""; H.notes=""; if(!P) H.party="";
     await reload(); render(); toast(msg); window.scrollTo(0,0);
   }catch(err){ toast(err.message,1); btn.disabled=false; btn.textContent=C.save; } }
@@ -652,7 +656,7 @@ function seedDemo(){
       d.bom.forEach(x=>{ T({tx_date:ds(m,8),type:"consume",item_id:x.material_item_id,location_id:1,qty:q*x.qty_per_unit,batch_id:b,notes:"For CB-001"}); A(1,x.material_item_id,-q*x.qty_per_unit); }); A(1,sk("CB-001").id,q); }
     for(const s of [2,3]) for(const it of d.items){ if(it.type!=="Product") continue; const tgt=it.sku==="CB-001"?12:50; const q=Math.min(tgt-S_(s,it.id),S_(1,it.id)); if(q>=6){ T({tx_date:ds(m,ri(7,9)),type:"transfer",item_id:it.id,location_id:1,to_location_id:s,qty:q,notes:"Replenishment"}); A(1,it.id,-q); A(s,it.id,q);} }
     for(const s of [2,3]){ const n=ri(9,13); for(let k=0;k<n;k++){ const it=pick(d.items.filter(i=>i.type==="Product")); const q=Math.min(it.sku==="CB-001"?ri(2,5):ri(4,18),S_(s,it.id)); if(q<=0) continue; A(s,it.id,-q);
-      T({tx_date:ds(m,ri(10,28)),type:"dc",item_id:it.id,location_id:s,qty:q,unit_cost:it.unit_cost,party:pick(["Site - Sharma Residence","Site - ABC Industries","Site - Green Valley School"]),ref:"DC-"+(inv++)}); } } }
+      T({tx_date:ds(m,ri(10,28)),type:"dc",item_id:it.id,location_id:s,qty:q,unit_cost:it.unit_cost,party:pick(["Site - Sharma Residence","Site - ABC Industries","Site - Green Valley School"]),ref:"DC-"+String((inv++)-5000).padStart(4,"0")}); } } }
   return d;
 }
 boot();
