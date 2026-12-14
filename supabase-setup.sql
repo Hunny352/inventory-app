@@ -52,7 +52,7 @@ create table if not exists public.bom (
 create table if not exists public.transactions (
   id              bigint generated always as identity primary key,
   tx_date         date not null default current_date,
-  type            text not null check (type in ('purchase','bom','sale','adjustment','transfer','production','consume')),
+  type            text not null check (type in ('purchase','dc','bom','sale','adjustment','transfer','production','consume')),
   item_id         bigint not null references public.items(id) on delete restrict,
   location_id     bigint not null references public.locations(id) on delete restrict,
   to_location_id  bigint references public.locations(id) on delete restrict,
