@@ -142,14 +142,15 @@ const Gas = {
 const AUTH_KEY="inv_team_login";
 function getAuth(){ try{ return JSON.parse(localStorage.getItem(AUTH_KEY))||null; }catch(e){ return null; } }
 function setAuth(a){ try{ a?localStorage.setItem(AUTH_KEY,JSON.stringify(a)):localStorage.removeItem(AUTH_KEY); }catch(e){} }
-async function apiCall(req, auth){ auth=auth||getAuth()||{};
-  let res; try{ res=await fetch(CFG.GSHEET_API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({pin:auth.pin,user:auth.name,req})}); }
+async function apiPost(body){
+  let res; try{ res=await fetch(CFG.GSHEET_API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body)}); }
   catch(e){ throw new Error("Can't reach the server — check your internet connection."); }
   let j; try{ j=await res.json(); }catch(e){ throw new Error("Server error ("+res.status+"). Try again."); }
-  if(!j.ok){ const err=new Error(j.error||"Error"); err.auth=/PIN/i.test(j.error||""); throw err; } return j.data; }
+  if(!j.ok){ const err=new Error(j.error||"Error"); err.auth=/Session expired|Wrong User ID|not active|Too many wrong/i.test(j.error||""); throw err; } return j.data; }
+async function apiCall(req){ return apiPost({token:(getAuth()||{}).token,req}); }
 const Api = {
   async init(){},
-  async loadAll(){ const r=await apiCall({op:"load"}); S.user=(getAuth()||{}).name||r.user; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; } return r.data; },
+  async loadAll(){ const r=await apiCall({op:"load"}); S.user=r.user||(getAuth()||{}).name; S.role=r.role||(getAuth()||{}).role; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; } return r.data; },
   insert:(t,rows)=>apiCall({op:"insert",table:t,rows:[].concat(rows)}),
   update:(t,id,patch)=>apiCall({op:"update",table:t,id,patch}),
   remove:(t,ids)=>apiCall({op:"remove",table:t,ids:[].concat(ids)})
@@ -186,13 +187,14 @@ function itemOptions(sel, filter){ return activeItems().filter(filter||(()=>true
 function locOptions(sel, blank){ return (blank?`<option value="">${blank}</option>`:"")+S.d.locations.map(l=>`<option value="${l.id}" ${l.id==sel?"selected":""}>${esc(l.name)}</option>`).join(""); }
 
 // ---------------- shell
-const TABS=[["dash","Dashboard"],["entry","+ New Entry"],["items","Items"],["locs","Stock by Location"],["hist","History"],["setup","Setup"]];
+const TABS_ALL=[["dash","Dashboard"],["entry","+ New Entry"],["items","Items"],["locs","Stock by Location"],["hist","History"],["setup","Setup"]];
+const visibleTabs = () => TABS_ALL.filter(([k])=>k!=="setup"||isAdmin());
 function shell(inner){
-  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}</span>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
-  <nav>${TABS.map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}</nav>
+  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}${MODE==="gsheet-api"&&S.role?` · ${S.role==="admin"?"Admin":"Staff"}`:""}</span>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
+  <nav>${visibleTabs().map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}</nav>
   <main>${MODE!=="demo"?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> (Supabase) or use the Google Sheet version to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main>`;
 }
-function go(tab){ S.tab=tab; render(); window.scrollTo(0,0); }
+function go(tab){ if(tab==="setup"&&!isAdmin()) tab="dash"; S.tab=tab; render(); window.scrollTo(0,0); }
 function render(){ const v={dash:vDash,entry:vEntry,items:vItems,locs:vLocs,hist:vHist,setup:vSetup}[S.tab]; $("#app").innerHTML=shell(v()); after[S.tab]&&after[S.tab](); }
 const after={};
 
@@ -303,7 +305,7 @@ function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
   const where = t.type==="transfer" ? `${esc(locName(t.location_id))} → ${esc(locName(t.to_location_id))}` : esc(locName(t.location_id));
   const sign = ["sale","consume"].includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(t.type==="transfer"?"":"+");
   return `<tr><td>${fmtD(t.tx_date)}</td><td class="t-${t.type}"><b>${TYPES[t.type]}</b></td><td>${it?esc(it.name):"?"}<div class="muted">${it?esc(it.sku):""}</div></td><td>${where}</td><td class="n">${sign}${fmtN(Math.abs(q))}</td><td class="n">${amt}</td>
-  <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}</div></td>${del&&t.type!=="consume"?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
+  <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
 function recentList(n){ const r=[...S.d.transactions].filter(t=>t.type!=="consume").sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
   return `<div class="card"><h2>Last ${n} entries</h2><div class="tw"><table><tr><th>Date</th><th>Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr>${r.map(t=>txRow(t,true)).join("")}</table></div></div>`; }
 async function delTx(id){ const t=S.d.transactions.find(x=>x.id===id); if(!t) return; const it=itemById(t.item_id);
@@ -316,10 +318,10 @@ function vItems(){
   const q=S.itemQ.toLowerCase(); const list=Object.values(S.calc).filter(i=>(!q||(i.sku+" "+i.name+" "+(i.category||"")).toLowerCase().includes(q)) && (!S.itemF||(S.itemF==="inactive"?i.active===false:(i.status===S.itemF&&i.active!==false)))).sort((a,b)=>a.name.localeCompare(b.name));
   return `<div class="card"><div class="row"><input id="iq" placeholder="Search SKU, name, category" value="${esc(S.itemQ)}" style="flex:1;min-width:180px" oninput="S.itemQ=this.value;clearTimeout(window._iq);window._iq=setTimeout(()=>{render();const e=$('#iq');e.focus();e.setSelectionRange(e.value.length,e.value.length)},250)">
     <select onchange="S.itemF=this.value;render()"><option value="">All statuses</option>${["Out of Stock","Low Stock","No Sales","In Stock"].map(s=>`<option ${S.itemF===s?"selected":""}>${s}</option>`).join("")}<option value="inactive" ${S.itemF==="inactive"?"selected":""}>Inactive</option></select>
-    <button class="b" onclick="editItem()">+ Add item</button><button class="b2" onclick="exportItems()">Export CSV</button></div>
+    ${isAdmin()?`<button class="b" onclick="editItem()">+ Add item</button>`:""}<button class="b2" onclick="exportItems()">Export CSV</button></div>
   <div class="tw"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th class="n">Cost</th><th class="n">Price</th><th class="n">Stock</th><th class="n">Reorder at</th><th class="n">Value</th><th>Status</th><th class="n">Sold</th><th class="n">Revenue</th><th class="n">Margin</th><th>Last sale</th></tr>
-  ${list.map(i=>`<tr style="cursor:pointer" onclick="editItem(${i.id})"><td>${esc(i.sku)}</td><td><b>${esc(i.name)}</b>${i.type==="Material"?' <span class="muted">(material)</span>':""}${i.active===false?' <span class="muted">(inactive)</span>':""}</td><td>${esc(i.category||"")}</td><td class="n">${fmtM2(i.unit_cost)}</td><td class="n">${i.type==="Material"?"":fmtM2(i.sell_price)}</td><td class="n"><b>${fmtN(i.stock)}</b> ${esc(i.unit||"")}</td><td class="n">${fmtN(i.reorder_level)}</td><td class="n">${fmtM(i.value)}</td><td>${pill(i.status)}</td><td class="n">${fmtN(i.sold)}</td><td class="n">${fmtM(i.revenue)}</td><td class="n">${i.revenue?(i.margin*100).toFixed(1)+"%":""}</td><td>${fmtD(i.last_sale)}</td></tr>`).join("")||`<tr><td colspan="13" class="muted">No items.</td></tr>`}
-  </table></div><p class="muted">${list.length} items · click a row to edit · all-time sales figures</p></div>`;
+  ${list.map(i=>`<tr ${isAdmin()?`style="cursor:pointer" onclick="editItem(${i.id})"`:""}><td>${esc(i.sku)}</td><td><b>${esc(i.name)}</b>${i.type==="Material"?' <span class="muted">(material)</span>':""}${i.active===false?' <span class="muted">(inactive)</span>':""}</td><td>${esc(i.category||"")}</td><td class="n">${fmtM2(i.unit_cost)}</td><td class="n">${i.type==="Material"?"":fmtM2(i.sell_price)}</td><td class="n"><b>${fmtN(i.stock)}</b> ${esc(i.unit||"")}</td><td class="n">${fmtN(i.reorder_level)}</td><td class="n">${fmtM(i.value)}</td><td>${pill(i.status)}</td><td class="n">${fmtN(i.sold)}</td><td class="n">${fmtM(i.revenue)}</td><td class="n">${i.revenue?(i.margin*100).toFixed(1)+"%":""}</td><td>${fmtD(i.last_sale)}</td></tr>`).join("")||`<tr><td colspan="13" class="muted">No items.</td></tr>`}
+  </table></div><p class="muted">${list.length} items${isAdmin()?" · click a row to edit":""} · all-time sales figures</p></div>`;
 }
 function ask(msg, okLabel, input){ return new Promise(res=>{ const isIn=input!==undefined;
   const m=modal(`<p style="white-space:pre-wrap;margin-top:0">${esc(msg)}</p>${isIn?`<input id="askin" style="width:100%" value="${esc(input)}">`:""}<div class="row" style="margin-top:14px"><button class="b" id="aok">${esc(okLabel||"OK")}</button><button class="b2" id="acn">Cancel</button></div>`);
@@ -449,7 +451,7 @@ async function importItems(){ const file=$("#csvf").files[0]; if(!file) return t
 
 // ---------------- auth
 async function boot(){
-  if(IS_API){ if(!getAuth()) return showPinLogin();
+  if(IS_API){ if(!(getAuth()||{}).token){ setAuth(null); return showPinLogin(); }
     try{ await reload(); render(); }catch(e){ if(e.auth){ setAuth(null); showPinLogin(e.message); } else showLoadError(e); } return; }
   if(LIVE){ const h=new URLSearchParams(location.hash.slice(1)); const linkType=h.get("type"); const linkErr=h.get("error_description");
     sb=window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
@@ -464,14 +466,14 @@ async function boot(){
 function showLoadError(e){ $("#app").innerHTML=`<main><div class="card"><h2>Couldn't load data</h2><p>${esc(e.message)}</p><p class="muted">${IS_API?"Check your internet connection and try again.":IS_GAS?"Check that this Google Sheet is shared with your Google account as an <b>Editor</b>, and that the owner ran <code>setup</code> in Apps Script.":"Check that you ran <code>supabase-setup.sql</code> in the Supabase SQL editor, and that config.js has the right URL and key."}</p><button class="b" onclick="location.reload()">Retry</button></div></main>`; }
 function showPinLogin(err){ $("#app").innerHTML=`<div class="login"><div class="card"><h2 style="font-size:18px">${esc(CFG.BUSINESS_NAME&&CFG.BUSINESS_NAME!=="My Business"?CFG.BUSINESS_NAME:"Inventory")} — sign in</h2>
   ${err?`<p style="color:var(--red);margin-top:0">${esc(err)}</p>`:""}
-  <form onsubmit="pinLogin(event)"><input name="name" placeholder="Your name" required maxlength="60" autocomplete="name" value="${esc((getAuth()||{}).name||localStorage.getItem("inv_last_name")||"")}"><input name="pin" type="password" inputmode="numeric" placeholder="Team PIN" required autocomplete="current-password"><button class="b" style="width:100%">Sign in</button></form>
-  <p class="muted">Ask your admin for the team PIN. Your name is saved with every entry you make.</p></div></div>`; }
-async function pinLogin(e){ e.preventDefault(); const f=e.target, b=f.querySelector("button"); const auth={name:f.name.value.trim(),pin:f.pin.value.trim()};
+  <form onsubmit="userLogin(event)"><input name="username" placeholder="User ID" required autocomplete="username" autocapitalize="none" value="${esc(localStorage.getItem("inv_last_user")||"")}"><input name="password" type="password" placeholder="Password" required autocomplete="current-password"><button class="b" style="width:100%">Sign in</button></form>
+  <p class="muted">Don't have a login? Ask your admin to add you in the <b>Users</b> tab.</p></div></div>`; }
+async function userLogin(e){ e.preventDefault(); const f=e.target, b=f.querySelector("button"); const username=f.username.value.trim();
   b.disabled=true; b.textContent="Signing in…";
-  try{ const r=await apiCall({op:"load"},auth); setAuth(auth); try{ localStorage.setItem("inv_last_name",auth.name); }catch(_){}
-    S.user=auth.name; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; }
-    TABLES.forEach(t=>S.d[t]=r.data[t]||[]); compute(); render(); }
+  try{ const r=await apiPost({op:"login",username,password:f.password.value}); setAuth(r); try{ localStorage.setItem("inv_last_user",username); }catch(_){}
+    await reload(); render(); }
   catch(err){ b.disabled=false; b.textContent="Sign in"; toast(err.message,1); } }
+const isAdmin = () => MODE!=="gsheet-api" || S.role==="admin";
 function showLogin(){ $("#app").innerHTML=`<div class="login"><div class="card"><h2 style="font-size:18px">${esc(CFG.BUSINESS_NAME||"Inventory")} — sign in</h2>
   <form onsubmit="login(event)"><input name="email" type="email" placeholder="Email" required autocomplete="username"><input name="pw" type="password" placeholder="Password" required autocomplete="current-password"><button class="b" style="width:100%">Sign in</button></form>
   <p class="muted"><button class="lnk" onclick="forgotPw()">Forgot password?</button> · No login? Ask your admin to invite you.</p></div></div>`; }
@@ -488,7 +490,7 @@ async function login(e){ e.preventDefault(); const f=e.target; const b=f.querySe
   const {data,error}=await sb.auth.signInWithPassword({email:f.email.value.trim(),password:f.pw.value}); b.disabled=false;
   if(error) return toast(error.message==="Invalid login credentials"?"Wrong email or password":error.message,1);
   S.user=data.user.email; try{ await reload(); render(); }catch(err){ toast(err.message,1); } }
-async function logout(){ if(IS_API){ setAuth(null); return showPinLogin(); } await sb.auth.signOut(); location.reload(); }
+async function logout(){ if(IS_API){ const a=getAuth(); setAuth(null); showPinLogin(); try{ await apiPost({op:"logout",token:a&&a.token}); }catch(_){} return; } await sb.auth.signOut(); location.reload(); }
 async function resetDemo(){ if(await ask("Reset demo data back to the sample?","Reset")){ Local.reset(); location.reload(); } }
 
 // ---------------- demo seed

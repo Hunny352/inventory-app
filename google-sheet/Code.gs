@@ -50,7 +50,7 @@ function doGet() {
 // Run once from the Apps Script editor (select "setup" → Run) to create the tabs.
 function setup() {
   ensureSetup_();
-  teamPin_();
+  usersSheet_();
   var sh1 = ss_().getSheetByName('Sheet1');
   if (sh1 && sh1.getLastRow() === 0 && ss_().getSheets().length > 1) ss_().deleteSheet(sh1);   // remove the empty default tab
   Logger.log('Inventory tabs are ready in "' + ss_().getName() + '". Now Deploy → New deployment → Web app.');
@@ -76,50 +76,128 @@ function api(req) {
 }
 
 // ---------------------------------------------------------------- JSON API for the GitHub app
-// Deploy a SECOND web app: Execute as = Me, Who has access = Anyone. The GitHub page calls it
-// with the team PIN (Settings tab → "Team PIN"). Works in any browser, no Google login needed.
-var CURRENT_USER = '';
+// Web app deployment: Execute as = Me, Who has access = Anyone. People sign in with the
+// User ID + password listed in the "Users" tab of the Sheet (Role: Admin or Staff, Active: Yes/No).
+var CURRENT_USER = '', CURRENT_ROLE = '';
+var USERS_TAB = 'Users';
+var TOKEN_DAYS = 30;
+
 function doPost(e) {
   var out;
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    checkPin_(body.pin);
-    CURRENT_USER = String(body.user || '').trim().slice(0, 60) || 'Team';
-    var res = api(body.req || {});
-    out = { ok: true, data: res };
+    if (body.op === 'login') out = { ok: true, data: login_(body.username, body.password) };
+    else if (body.op === 'logout') { logout_(body.token); out = { ok: true, data: true }; }
+    else {
+      var who = checkToken_(body.token);
+      CURRENT_USER = who.name; CURRENT_ROLE = who.role;
+      authorize_(body.req || {});
+      var res = api(body.req || {});
+      if (res && body.req && body.req.op === 'load') { res.user = who.name; res.role = who.role; }
+      out = { ok: true, data: res };
+    }
   } catch (err) {
     out = { ok: false, error: String((err && err.message) || err) };
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function checkPin_(pin) {
-  var cache = CacheService.getScriptCache();
-  var fails = Number(cache.get('pin_fails') || 0);
-  if (fails >= 10) throw new Error('Too many wrong PIN attempts. Try again in 15 minutes.');
-  if (String(pin || '').trim() !== teamPin_()) {
-    cache.put('pin_fails', String(fails + 1), 900);
-    throw new Error('Wrong PIN');
-  }
+// Staff: view, make entries (purchase/sale/transfer/adjustment/production), refresh report.
+// Admin: everything (edit items, setup, delete).
+function authorize_(req) {
+  if (CURRENT_ROLE === 'admin') return;
+  if (req.op === 'load' || req.op === 'report') return;
+  if (req.op === 'insert' && req.table === 'transactions') return;
+  throw new Error('Only an Admin can do this. Ask your admin.');
 }
 
-// Reads the "Team PIN" row from Settings; creates one (random 6 digits) if missing.
-function teamPin_() {
-  var st = ss_().getSheetByName('Settings');
-  if (!st) { ensureSetup_(); st = ss_().getSheetByName('Settings'); }
-  var last = st.getLastRow();
-  var vals = last >= 2 ? st.getRange(2, 1, last - 1, 2).getValues() : [];
+function usersSheet_() {
+  var ss = ss_(), sh = ss.getSheetByName(USERS_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(USERS_TAB);
+    var hdr = [['User ID', 'Password', 'Name', 'Role', 'Active']];
+    sh.getRange(1, 1, 1, 5).setValues(hdr).setFontWeight('bold').setBackground('#1f3a5f').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+    sh.getRange(2, 1, sh.getMaxRows() - 1, 2).setNumberFormat('@');   // User ID + Password as text (keeps leading zeros)
+    var r = sh.getRange(2, 1, 1, 5);
+    r.setNumberFormats([['@', '@', '@', '@', '@']]);
+    r.setValues([['admin', randomPassword_(), 'Admin', 'Admin', 'Yes']]);
+    sh.getRange(1, 7).setValue('Add one row per person. Role = Admin or Staff. Active = Yes / No. Changing a password or setting Active = No signs that person out.');
+  }
+  return sh;
+}
+
+function randomPassword_() {
+  var c = 'abcdefghjkmnpqrstuvwxyz23456789', p = '';
+  for (var i = 0; i < 8; i++) p += c.charAt(Math.floor(Math.random() * c.length));
+  return p;
+}
+
+function findUser_(username) {
+  var sh = usersSheet_(), last = sh.getLastRow();
+  if (last < 2) return null;
+  var vals = sh.getRange(2, 1, last - 1, 5).getDisplayValues();
+  var u = String(username || '').trim().toLowerCase();
   for (var i = 0; i < vals.length; i++) {
-    if (String(vals[i][0]).trim() === 'Team PIN') {
-      var v = String(vals[i][1]).trim();
-      if (v) return v;
+    if (String(vals[i][0]).trim().toLowerCase() === u && u) {
+      return {
+        username: String(vals[i][0]).trim(),
+        password: String(vals[i][1]),
+        name: String(vals[i][2]).trim() || String(vals[i][0]).trim(),
+        role: /^admin$/i.test(String(vals[i][3]).trim()) ? 'admin' : 'staff',
+        active: !/^(no|n|false|0|inactive)$/i.test(String(vals[i][4]).trim())
+      };
     }
   }
-  var pin = String(Math.floor(100000 + Math.random() * 900000));
-  var r = st.getRange(last + 1, 1, 1, 2);
-  r.setNumberFormats([['@', '@']]);
-  r.setValues([['Team PIN', pin]]);
-  return pin;
+  return null;
+}
+
+function fingerprint_(user) {
+  var raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, user.username.toLowerCase() + '|' + user.password + '|' + user.role);
+  return Utilities.base64EncodeWebSafe(raw).slice(0, 16);
+}
+
+function login_(username, password) {
+  var key = 'fail_' + String(username || '').trim().toLowerCase();
+  var cache = CacheService.getScriptCache(), fails = Number(cache.get(key) || 0);
+  if (fails >= 5) throw new Error('Too many wrong attempts for this User ID. Try again in 15 minutes.');
+  var user = findUser_(username);
+  if (!user || !user.password || String(password || '') !== user.password) {
+    cache.put(key, String(fails + 1), 900);
+    throw new Error('Wrong User ID or password');
+  }
+  if (!user.active) throw new Error('This user is not active. Ask your admin.');
+  cache.remove(key);
+  var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
+  PropertiesService.getScriptProperties().setProperty('tok_' + token, JSON.stringify({
+    u: user.username, f: fingerprint_(user), exp: Date.now() + TOKEN_DAYS * 864e5
+  }));
+  cleanupTokens_();
+  return { token: token, name: user.name, role: user.role, username: user.username };
+}
+
+function checkToken_(token) {
+  var props = PropertiesService.getScriptProperties();
+  var raw = token && props.getProperty('tok_' + token);
+  if (!raw) throw new Error('Session expired — please sign in again.');
+  var t = JSON.parse(raw), user = findUser_(t.u);
+  if (!user || !user.active || t.exp < Date.now() || fingerprint_(user) !== t.f) {
+    props.deleteProperty('tok_' + token);
+    throw new Error('Session expired — please sign in again.');
+  }
+  return user;
+}
+
+function logout_(token) {
+  if (token) PropertiesService.getScriptProperties().deleteProperty('tok_' + token);
+}
+
+function cleanupTokens_() {
+  var props = PropertiesService.getScriptProperties(), all = props.getProperties(), now = Date.now();
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('tok_') !== 0) return;
+    try { if (JSON.parse(all[k]).exp < now) props.deleteProperty(k); } catch (e) { props.deleteProperty(k); }
+  });
 }
 
 function load_() {
