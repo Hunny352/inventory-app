@@ -76,6 +76,7 @@ The anon key is safe to publish: row-level security in `supabase-setup.sql` allo
 3. **+ New Entry:**
    - **Delivery Challan** (DC-0001…) — material going out to a client / site. **Stock goes down.** Can copy items from a BOM Requisition.
    - **BOM Requisition** (BOM-0001…) — material required for a client / project. **Request only — no stock change.**
+   - **Purchase Order** (PO-0001…) — order to a vendor with qty + rate. **No stock change**; the purchase invoice can copy items from the PO.
    - **Purchase** — supplier invoice (invoice no. typed), items with qty + rate. **Stock goes up**; item cost updates to the latest rate (Admin).
    - **Sales Return** (SR-0001…) — material coming back from a client. **Stock goes up.** Can copy items from a DC.
    - **Purchase Return** (PR-0001…) — material going back to the vendor. **Stock goes down.** Can copy items from a purchase invoice.

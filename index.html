@@ -36,7 +36,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .tw{overflow:auto;max-height:65vh}
 .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
 .p-out{background:#fde2dd;color:var(--red)} .p-low{background:#fdf0cf;color:var(--amber)} .p-ok{background:#dff3e6;color:var(--green)} .p-none{background:#edf0f4;color:var(--grey)}
-.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-dc{color:#c05621} .t-bom{color:#6b46c1} .t-sret{color:#2f855a} .t-pret{color:#c53030} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
+.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-dc{color:#c05621} .t-bom{color:#6b46c1} .t-po{color:#2b6cb0} .t-sret{color:#2f855a} .t-pret{color:#c53030} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 input,select,textarea{font:inherit;padding:8px 10px;border:1px solid #cbd2dc;border-radius:7px;background:#fff;min-width:0}
 input:focus,select:focus,textarea:focus{outline:2px solid #90cdf4;border-color:#90cdf4}
@@ -120,7 +120,7 @@ const IS_API = !IS_GAS && !!CFG.GSHEET_API_URL && !/[?&]demo\b/.test(location.se
 const LIVE = !IS_GAS && !IS_API && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);  // Supabase mode
 const MODE = IS_GAS ? "gsheet" : IS_API ? "gsheet-api" : LIVE ? "supabase" : "demo";
 const TABLES = ["locations","vendors","items","bom","transactions"];
-const TYPES = {dc:"Delivery Challan",bom:"BOM Requisition",purchase:"Purchase",sret:"Sales Return",pret:"Purchase Return",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
+const TYPES = {dc:"Delivery Challan",bom:"BOM Requisition",po:"Purchase Order",purchase:"Purchase",sret:"Sales Return",pret:"Purchase Return",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
 const OUT_TYPES = ["dc","pret","sale","consume"];   // bom = requisition only, no stock effect
 const REASONS = ["Damaged","Expired","Lost / Theft","Stock count correction","Sample / Free","Customer return"];
 
@@ -211,6 +211,7 @@ function compute(){
       case "purchase": add(it,t.location_id,q); it.purchased+=q; it.purchasedValue+=q*num(t.unit_cost); if(!it.last_in||t.tx_date>it.last_in) it.last_in=t.tx_date; break;
       case "dc": add(it,t.location_id,-q); it.issued+=q; it.issuedValue+=q*num(t.unit_cost); if(!it.last_out||t.tx_date>it.last_out) it.last_out=t.tx_date; break;
       case "bom": it.requested+=q; break;   // requisition only — no stock change
+      case "po": it.ordered=(it.ordered||0)+q; break;   // purchase order — no stock change
       case "sret": add(it,t.location_id,q); it.returnedIn=(it.returnedIn||0)+q; break;    // sales return: back from client
       case "pret": add(it,t.location_id,-q); it.returnedOut=(it.returnedOut||0)+q; break; // purchase return: back to vendor
       case "sale": add(it,t.location_id,-q); it.sold+=q; if(!it.last_out||t.tx_date>it.last_out) it.last_out=t.tx_date; break;   // legacy
@@ -263,11 +264,11 @@ function vDash(){
   const yrs=[...new Set(S.d.transactions.map(t=>+String(t.tx_date).slice(0,4)).filter(Boolean))].concat(new Date().getFullYear()); const years=[...new Set(yrs)].sort((a,b)=>b-a);
   const tx=S.d.transactions.filter(t=>+String(t.tx_date).slice(0,4)===S.year);
   const m=Array.from({length:12},()=>({p:0,i:0}));
-  let PV=0,PU=0,IV=0,IU=0; const invs=new Set(), boms=new Set(), reqs=new Set(), byItem={};
+  let PV=0,PU=0,IV=0,IU=0; const invs=new Set(), boms=new Set(), reqs=new Set(), pos=new Set(), byItem={}; let POV=0;
   for(const t of tx){ const mo=+t.tx_date.slice(5,7)-1, q=num(t.qty), v=q*num(t.unit_cost);
     if(t.type==="purchase"){ m[mo].p+=v; PV+=v; PU+=q; invs.add((t.party||"")+"|"+(t.ref||t.batch_id||t.id)); }
     if(t.type==="dc"){ m[mo].i+=v; IV+=v; IU+=q; boms.add(t.batch_id||t.id); const b=byItem[t.item_id]||(byItem[t.item_id]={q:0,v:0}); b.q+=q; b.v+=v; }
-    if(t.type==="bom") reqs.add(t.batch_id||t.id); }
+    if(t.type==="bom") reqs.add(t.batch_id||t.id); if(t.type==="po"){ POV+=v; pos.add(t.batch_id||t.id); } }
   const maxv=Math.max(1,...m.map(x=>Math.max(x.p,x.i)));
   const out=all.filter(i=>i.status==="Out of Stock"), low=all.filter(i=>i.status==="Low Stock");
   const reorder=[...out,...low];
@@ -291,6 +292,7 @@ function vDash(){
     <div class="kpi"><div class="l">Units delivered</div><div class="v">${fmtN(IU)}</div></div>
     <div class="kpi"><div class="l">Delivered value (cost)</div><div class="v">${fmtM(IV)}</div></div>
     <div class="kpi"><div class="l">BOM requisitions</div><div class="v">${reqs.size}</div></div>
+    <div class="kpi"><div class="l">Purchase orders</div><div class="v">${pos.size}</div><div class="muted">${fmtM(POV)}</div></div>
   </div>
   <div class="grid2">
     <div class="card"><h2>Monthly purchase vs delivery (value) — ${S.year}</h2>
@@ -309,7 +311,7 @@ function vDash(){
 }
 
 // ---------------- new entry
-const ENTRY_TABS=["dc","bom","purchase","sret","pret","transfer","adjustment","production"];
+const ENTRY_TABS=["dc","bom","po","purchase","sret","pret","transfer","adjustment","production"];
 const segBar = t => `<div class="seg">${ENTRY_TABS.map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';S.lastDoc=null;render();refreshNow()">${TYPES[k]}</button>`).join("")}</div>`;
 function vEntry(){
   const t=S.entryType;
@@ -335,7 +337,7 @@ function vEntry(){
   </div>${recentList(8)}`;
 }
 // ---------------- auto document numbers (server assigns in Google Sheet mode; same rule here for preview/demo)
-const DOC_PREFIX={dc:"DC-",bom:"BOM-",sret:"SR-",pret:"PR-"};
+const DOC_PREFIX={dc:"DC-",bom:"BOM-",po:"PO-",sret:"SR-",pret:"PR-"};
 function nextDocRef(type, txs){ const p=DOC_PREFIX[type]; if(!p) return ""; const re=new RegExp("^"+p+"(\\d+)$","i"); let mx=0;
   (txs||S.d.transactions).forEach(x=>{ const m=x.type===type&&String(x.ref||"").trim().match(re); if(m) mx=Math.max(mx,+m[1]); }); return p+String(mx+1).padStart(4,"0"); }
 function assignDocNumbers(rows, txs){ const given={}; rows.forEach(r=>{ if(!DOC_PREFIX[r.type]||(r.ref&&String(r.ref).trim())) return; const k=r.type+"|"+(r.batch_id||r.id);
@@ -349,6 +351,7 @@ function mLines(t){ return S.lines[t]||(S.lines[t]=[]); }
 const MULTI = {
   dc:{title:"Delivery Challan", sub:"Material going out to a client / site — stock goes down", wh:"Warehouse (stock out)", party:"Client / Site *", partyPh:"Select or type client", ref:"DC no. (automatic)", auto:true, date:"DC date", notes:"Vehicle no., site address, terms…", save:"Save Delivery Challan"},
   bom:{title:"BOM Requisition", sub:"Material required for a client / project — request only, stock does not change", wh:"Warehouse (for reference)", party:"Client / Project *", partyPh:"Select or type client", ref:"BOM no. (automatic)", auto:true, date:"Date", notes:"Site, project, terms…", save:"Save BOM Requisition"},
+  po:{title:"Purchase Order", sub:"Order material from a vendor — no stock change until the purchase invoice is entered", wh:"Deliver to (warehouse)", party:"Vendor / Supplier *", partyPh:"Select or type vendor", ref:"PO no. (automatic)", auto:true, date:"PO date", notes:"Delivery date, payment terms, freight…", save:"Save Purchase Order"},
   purchase:{title:"Purchase invoice", sub:"One supplier invoice with many items — stock goes up", wh:"Warehouse (stock in)", party:"Vendor / Supplier *", partyPh:"Select or type vendor", ref:"Invoice no. *", refPh:"e.g. INV-1045", date:"Invoice date", notes:"PO no., transport, terms…", save:"Save purchase invoice"},
   sret:{title:"Sales Return", sub:"Material coming back from a client / site — stock goes up", wh:"Warehouse (stock in)", party:"Client / Site *", partyPh:"Select or type client", ref:"Return no. (automatic)", auto:true, date:"Return date", notes:"Reason for return, vehicle no.…", save:"Save Sales Return"},
   pret:{title:"Purchase Return", sub:"Material going back to the vendor — stock goes down", wh:"Warehouse (stock out)", party:"Vendor / Supplier *", partyPh:"Select or type vendor", ref:"Return no. (automatic)", auto:true, date:"Return date", notes:"Reason for return, debit note no.…", save:"Save Purchase Return"}
@@ -357,7 +360,8 @@ const MULTI = {
 const DOC_META = {
   dc:{pdf:"DELIVERY CHALLAN", partyLbl:"Delivered to", whLbl:"Dispatched from", out:true, src:"bom", srcLbl:"BOM Requisition", srcNote:"Against BOM ", sign:["Prepared by","Checked by","Receiver's signature"]},
   bom:{pdf:"BOM REQUISITION", partyLbl:"Client / Project", whLbl:"Warehouse", note:"This is a material requisition only. It is not a delivery document and does not move stock.", sign:["Requested by","Checked by","Approved by"]},
-  purchase:{pdf:"PURCHASE / GOODS RECEIPT", partyLbl:"Vendor", whLbl:"Received at", rate:true, vendor:true, sign:["Received by","Checked by","Authorised signatory"]},
+  po:{pdf:"PURCHASE ORDER", partyLbl:"Vendor", whLbl:"Deliver to", rate:true, vendor:true, note:"Please supply the above material as per the quantities and rates mentioned. Kindly quote the PO number on your invoice and delivery challan.", sign:["Prepared by","Checked by","Authorised signatory"]},
+  purchase:{pdf:"PURCHASE / GOODS RECEIPT", partyLbl:"Vendor", whLbl:"Received at", rate:true, vendor:true, src:"po", srcLbl:"Purchase Order", srcNote:"Against PO ", sign:["Received by","Checked by","Authorised signatory"]},
   sret:{pdf:"SALES RETURN", partyLbl:"Returned by (client)", whLbl:"Received at", src:"dc", srcLbl:"Delivery Challan", srcNote:"Against DC ", sign:["Received by","Checked by","Client's signature"]},
   pret:{pdf:"PURCHASE RETURN", partyLbl:"Returned to (vendor)", whLbl:"Dispatched from", rate:true, vendor:true, out:true, src:"purchase", srcLbl:"Purchase invoice", srcNote:"Against invoice ", sign:["Prepared by","Checked by","Vendor's signature"]}
 };
@@ -366,7 +370,7 @@ function docGroups(type){ const g={}; S.d.transactions.filter(x=>x.type===type).
 function vMulti(t){
   const H=mHdr(t), Ls=mLines(t), C=MULTI[t], M=DOC_META[t], R=!!M.rate;
   if(!S.d.locations.some(l=>l.id==H.location_id)) H.location_id=(S.d.locations[0]||{}).id;
-  const parties = M.vendor ? [...new Set(S.d.vendors.map(v=>v.name).concat(S.d.transactions.filter(x=>(x.type==="purchase"||x.type==="pret")&&x.party).map(x=>x.party)))].sort()
+  const parties = M.vendor ? [...new Set(S.d.vendors.map(v=>v.name).concat(S.d.transactions.filter(x=>["po","purchase","pret"].includes(x.type)&&x.party).map(x=>x.party)))].sort()
                            : [...new Set(S.d.transactions.filter(x=>["bom","dc","sret"].includes(x.type)&&x.party).map(x=>x.party))].sort();
   const total = Ls.reduce((s,l)=>s+l.qty*num(l.rate),0);
   const need = {}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
@@ -438,7 +442,7 @@ async function mSave(t){ const H=mHdr(t), Ls=mLines(t), C=MULTI[t], M=DOC_META[t
   btn.disabled=true; btn.textContent="Saving…";
   try{ const saved=await DB.insert("transactions", rows); const docNo=(C.auto?((saved&&saved[0]&&saved[0].ref)||""):H.ref.trim());
     if(P && isAdmin()){ for(const l of Ls){ const it=itemById(l.item_id); if(num(l.rate)>0 && num(l.rate)!==num(it.unit_cost)) await DB.update("items", it.id, {unit_cost:num(l.rate)}); } }
-    const msg=`${C.title}${docNo?" "+docNo:""} saved — ${Ls.length} item${Ls.length===1?"":"s"}${M.rate?", "+fmtM2(Ls.reduce((s,l)=>s+l.qty*num(l.rate),0)):""}${t==="bom"?" (no stock change)":""}`;
+    const msg=`${C.title}${docNo?" "+docNo:""} saved — ${Ls.length} item${Ls.length===1?"":"s"}${M.rate?", "+fmtM2(Ls.reduce((s,l)=>s+l.qty*num(l.rate),0)):""}${t==="bom"||t==="po"?" (no stock change)":""}`;
     S.lastDoc={type:t,batch,ref:docNo,n:Ls.length};
     S.lines[t]=[]; H.ref=""; H.notes=""; if(!M.vendor) H.party="";
     await reload(); render(); toast(msg); window.scrollTo(0,0);
@@ -518,10 +522,10 @@ async function saveEntry(e){ e.preventDefault(); const f=e.target, t=S.entryType
     await reload(); toast(TYPES[t]+" saved"); const keepDate=rec.tx_date; render(); const nf=$("#ef"); if(nf) nf.tx_date.value=keepDate;
   }catch(err){ toast(err.message,1); btn.disabled=false; } }
 function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
-  const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : ["purchase","dc","sret","pret"].includes(t.type) ? (num(t.unit_cost)?fmtM2(q*num(t.unit_cost)):"") : "";
+  const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : ["po","purchase","dc","sret","pret"].includes(t.type) ? (num(t.unit_cost)?fmtM2(q*num(t.unit_cost)):"") : "";
   const where = t.type==="transfer" ? `${esc(locName(t.location_id))} → ${esc(locName(t.to_location_id))}` : esc(locName(t.location_id));
-  const sign = OUT_TYPES.includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(t.type==="transfer"||t.type==="bom"?"":"+");
-  return `<tr><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span></td><td>${it?esc(it.name):"?"}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
+  const sign = OUT_TYPES.includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(["transfer","bom","po"].includes(t.type)?"":"+");
+  return `<tr><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span></td><td>${it?esc(it.name):"?"}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':t.type==="po"?' <span class="muted">(ordered)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
   <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}${DOC_META[t.type]&&t.batch_id?` · <button class="lnk" onclick="makePdf('${esc(t.batch_id)}')">PDF</button>`:""}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
 function recentList(n){ const r=[...S.d.transactions].filter(t=>t.type!=="consume").sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
   return `<div class="card"><h2>Last ${n} entries</h2><div class="tw"><table class="stack tx"><thead><tr><th>Date · Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr></thead><tbody>${r.map(t=>txRow(t,true)).join("")}</tbody></table></div></div>`; }
@@ -643,8 +647,8 @@ function editVendor(id){ const v=id?S.d.vendors.find(x=>x.id===id):{}; const m=m
 // ---------------- CSV
 function csv(rows){ return rows.map(r=>r.map(v=>{ v=v==null?"":String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }).join(",")).join("\n"); }
 function download(name, text){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["﻿"+text],{type:"text/csv"})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); }
-function exportItems(){ const rows=[["sku","name","category","type","unit","vendor","unit_cost","reorder_level","reorder_qty","stock","stock_value","status","purchased","delivered_dc","requested_bom","sales_returns","purchase_returns","last_purchase","last_dc"]];
-  Object.values(S.calc).forEach(i=>rows.push([i.sku,i.name,i.category,i.type,i.unit,vendName(i.vendor_id),i.unit_cost,i.reorder_level,i.reorder_qty,i.stock,i.value.toFixed(2),i.status,i.purchased,i.issued,i.requested,i.returnedIn||0,i.returnedOut||0,i.last_in||"",i.last_out||""]));
+function exportItems(){ const rows=[["sku","name","category","type","unit","vendor","unit_cost","reorder_level","reorder_qty","stock","stock_value","status","purchased","delivered_dc","requested_bom","sales_returns","purchase_returns","ordered_po","last_purchase","last_dc"]];
+  Object.values(S.calc).forEach(i=>rows.push([i.sku,i.name,i.category,i.type,i.unit,vendName(i.vendor_id),i.unit_cost,i.reorder_level,i.reorder_qty,i.stock,i.value.toFixed(2),i.status,i.purchased,i.issued,i.requested,i.returnedIn||0,i.returnedOut||0,i.ordered||0,i.last_in||"",i.last_out||""]));
   download(`items-${today()}.csv`, csv(rows)); }
 function exportTx(){ const rows=[["date","type","sku","item","location","to_location","qty","unit_price","discount","unit_cost","party","ref","reason","notes","entered_by"]];
   [...S.d.transactions].sort((a,b)=>a.tx_date.localeCompare(b.tx_date)||a.id-b.id).forEach(t=>{ const it=itemById(t.item_id)||{}; rows.push([t.tx_date,t.type,it.sku,it.name,locName(t.location_id),t.to_location_id?locName(t.to_location_id):"",t.qty,t.unit_price,t.discount,t.unit_cost,t.party,t.ref,t.reason,t.notes,t.created_by]); });
