@@ -50,6 +50,7 @@ function doGet() {
 // Run once from the Apps Script editor (select "setup" → Run) to create the tabs.
 function setup() {
   ensureSetup_();
+  teamPin_();
   var sh1 = ss_().getSheetByName('Sheet1');
   if (sh1 && sh1.getLastRow() === 0 && ss_().getSheets().length > 1) ss_().deleteSheet(sh1);   // remove the empty default tab
   Logger.log('Inventory tabs are ready in "' + ss_().getName() + '". Now Deploy → New deployment → Web app.');
@@ -74,12 +75,59 @@ function api(req) {
   }
 }
 
+// ---------------------------------------------------------------- JSON API for the GitHub app
+// Deploy a SECOND web app: Execute as = Me, Who has access = Anyone. The GitHub page calls it
+// with the team PIN (Settings tab → "Team PIN"). Works in any browser, no Google login needed.
+var CURRENT_USER = '';
+function doPost(e) {
+  var out;
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    checkPin_(body.pin);
+    CURRENT_USER = String(body.user || '').trim().slice(0, 60) || 'Team';
+    var res = api(body.req || {});
+    out = { ok: true, data: res };
+  } catch (err) {
+    out = { ok: false, error: String((err && err.message) || err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function checkPin_(pin) {
+  var cache = CacheService.getScriptCache();
+  var fails = Number(cache.get('pin_fails') || 0);
+  if (fails >= 10) throw new Error('Too many wrong PIN attempts. Try again in 15 minutes.');
+  if (String(pin || '').trim() !== teamPin_()) {
+    cache.put('pin_fails', String(fails + 1), 900);
+    throw new Error('Wrong PIN');
+  }
+}
+
+// Reads the "Team PIN" row from Settings; creates one (random 6 digits) if missing.
+function teamPin_() {
+  var st = ss_().getSheetByName('Settings');
+  if (!st) { ensureSetup_(); st = ss_().getSheetByName('Settings'); }
+  var last = st.getLastRow();
+  var vals = last >= 2 ? st.getRange(2, 1, last - 1, 2).getValues() : [];
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]).trim() === 'Team PIN') {
+      var v = String(vals[i][1]).trim();
+      if (v) return v;
+    }
+  }
+  var pin = String(Math.floor(100000 + Math.random() * 900000));
+  var r = st.getRange(last + 1, 1, 1, 2);
+  r.setNumberFormats([['@', '@']]);
+  r.setValues([['Team PIN', pin]]);
+  return pin;
+}
+
 function load_() {
   ensureSetup_();
   var data = {};
   Object.keys(TABLES).forEach(function (t) { data[t] = readTable_(t).rows; });
   return {
-    user: Session.getActiveUser().getEmail() || 'Signed in',
+    user: CURRENT_USER || Session.getActiveUser().getEmail() || 'Signed in',
     settings: { BUSINESS_NAME: getSetting_('Business name'), CURRENCY: getSetting_('Currency') },
     data: data
   };
@@ -250,7 +298,7 @@ function insert_(t, rows) {
   var ctx = context_(deps_(t).filter(function (x) { return x !== t; }));
   ctx[t] = tbl.rows.slice();
   var nextId = tbl.rows.reduce(function (m, r) { return Math.max(m, r.id); }, 0) + 1;
-  var now = new Date().toISOString(), user = Session.getActiveUser().getEmail() || '';
+  var now = new Date().toISOString(), user = CURRENT_USER || Session.getActiveUser().getEmail() || '';
   var recs = rows.map(function (raw) {
     var r = clean_(t, raw);
     r.id = nextId++; r.created_at = now;

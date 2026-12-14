@@ -76,8 +76,9 @@ button:disabled{opacity:.5;cursor:default}
 const CFG = window.APP_CONFIG || {};
 let CUR = CFG.CURRENCY || "₹";
 const IS_GAS = !!(window.google && google.script && google.script.run);          // running inside Google Apps Script (Google Sheet mode)
-const LIVE = !IS_GAS && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);  // Supabase mode
-const MODE = IS_GAS ? "gsheet" : LIVE ? "supabase" : "demo";
+const IS_API = !IS_GAS && !!CFG.GSHEET_API_URL && !/[?&]demo\b/.test(location.search);  // GitHub page → Google Sheet via API + team PIN
+const LIVE = !IS_GAS && !IS_API && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);  // Supabase mode
+const MODE = IS_GAS ? "gsheet" : IS_API ? "gsheet-api" : LIVE ? "supabase" : "demo";
 const TABLES = ["locations","vendors","items","bom","transactions"];
 const TYPES = {purchase:"Purchase",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
 const REASONS = ["Damaged","Expired","Lost / Theft","Stock count correction","Sample / Free","Customer return"];
@@ -92,6 +93,7 @@ const fmtM2 = v => CUR + num(v).toLocaleString("en-IN",{minimumFractionDigits:2,
 const today = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
 const fmtD = s => s ? new Date(s+"T00:00:00").toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"}) : "";
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : "b"+Date.now()+Math.random().toString(16).slice(2));
+window.addEventListener("unhandledrejection",ev=>{ if(ev.reason&&ev.reason.auth){ setAuth(null); showPinLogin(ev.reason.message); } });
 function toast(msg, err){ const t=$("#toast"); t.textContent=msg; t.className=err?"err":""; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none", err?6000:2500); }
 
 // ---------------- data layer (Supabase or local demo)
@@ -137,7 +139,22 @@ const Gas = {
   update:(t,id,patch)=>gas({op:"update",table:t,id,patch}),
   remove:(t,ids)=>gas({op:"remove",table:t,ids:[].concat(ids)})
 };
-const DB = IS_GAS ? Gas : LIVE ? Remote : Local;
+const AUTH_KEY="inv_team_login";
+function getAuth(){ try{ return JSON.parse(localStorage.getItem(AUTH_KEY))||null; }catch(e){ return null; } }
+function setAuth(a){ try{ a?localStorage.setItem(AUTH_KEY,JSON.stringify(a)):localStorage.removeItem(AUTH_KEY); }catch(e){} }
+async function apiCall(req, auth){ auth=auth||getAuth()||{};
+  let res; try{ res=await fetch(CFG.GSHEET_API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({pin:auth.pin,user:auth.name,req})}); }
+  catch(e){ throw new Error("Can't reach the server — check your internet connection."); }
+  let j; try{ j=await res.json(); }catch(e){ throw new Error("Server error ("+res.status+"). Try again."); }
+  if(!j.ok){ const err=new Error(j.error||"Error"); err.auth=/PIN/i.test(j.error||""); throw err; } return j.data; }
+const Api = {
+  async init(){},
+  async loadAll(){ const r=await apiCall({op:"load"}); S.user=(getAuth()||{}).name||r.user; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; } return r.data; },
+  insert:(t,rows)=>apiCall({op:"insert",table:t,rows:[].concat(rows)}),
+  update:(t,id,patch)=>apiCall({op:"update",table:t,id,patch}),
+  remove:(t,ids)=>apiCall({op:"remove",table:t,ids:[].concat(ids)})
+};
+const DB = IS_GAS ? Gas : IS_API ? Api : LIVE ? Remote : Local;
 
 // ---------------- state
 const S = { tab:"dash", user:null, d:{locations:[],vendors:[],items:[],bom:[],transactions:[]}, year:new Date().getFullYear(), loc:null, entryType:"sale" };
@@ -171,7 +188,7 @@ function locOptions(sel, blank){ return (blank?`<option value="">${blank}</optio
 // ---------------- shell
 const TABS=[["dash","Dashboard"],["entry","+ New Entry"],["items","Items"],["locs","Stock by Location"],["hist","History"],["setup","Setup"]];
 function shell(inner){
-  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}</span>`:""}${LIVE?`<button onclick="logout()">Sign out</button>`:""}</header>
+  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}</span>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
   <nav>${TABS.map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}</nav>
   <main>${MODE!=="demo"?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> (Supabase) or use the Google Sheet version to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main>`;
 }
@@ -375,7 +392,7 @@ function vSetup(){
   <div class="card"><h2>Import items from CSV</h2><p class="muted">Columns (header row required): <code>sku,name,category,type,unit,unit_cost,sell_price,reorder_level,reorder_qty</code>. Existing SKUs are updated; new ones are added.</p>
     <div class="row"><input type="file" id="csvf" accept=".csv,text/csv"><button class="b" onclick="importItems()">Import</button><button class="b2" onclick="templateCsv()">Download template</button></div>
     <div class="row"><b>Opening stock:</b> <span class="muted">to load your current stock, add an <code>opening_qty</code> column and choose the location:</span> <select id="csvloc">${locOptions(null)}</select></div></div>
-  ${IS_GAS?`<div class="card"><h2>Google Sheet</h2><p class="muted">All entries are saved in your Google Sheet tabs (Items, Transactions…). Refresh the <b>Stock Report</b> tab to see current stock by location inside the Sheet.</p><button class="b" onclick="sheetReport(this)">Update Stock Report tab</button></div>`:""}
+  ${IS_GAS||IS_API?`<div class="card"><h2>Google Sheet</h2><p class="muted">All entries are saved in your Google Sheet tabs (Items, Transactions…). Refresh the <b>Stock Report</b> tab to see current stock by location inside the Sheet.</p><button class="b" onclick="sheetReport(this)">Update Stock Report tab</button></div>`:""}
   <div class="card"><h2>Backup</h2><div class="row"><button class="b2" onclick="exportItems()">Items + stock (CSV)</button><button class="b2" onclick="exportTx()">All transactions (CSV)</button><button class="b2" onclick="exportStockLoc()">Stock by location (CSV)</button></div></div>`;
 }
 async function addRow(e,t){ e.preventDefault(); const name=e.target.name.value.trim(); if(!name) return; try{ await DB.insert(t,{name}); await reload(); render(); toast("Added"); }catch(err){ toast(err.message,1); } }
@@ -406,7 +423,7 @@ async function sheetReport(btn){ btn.disabled=true;
   const rows=[["SKU","Item","Category","Status",...S.d.locations.map(l=>l.name),"Total stock","Unit cost","Stock value","Reorder level","Sold (all time)","Revenue (all time)"]];
   activeItems().forEach(i=>rows.push([i.sku,i.name,i.category||"",i.status,...S.d.locations.map(l=>i.loc[l.id]||0),i.stock,num(i.unit_cost),Math.round(i.value*100)/100,num(i.reorder_level),i.sold,Math.round(i.revenue*100)/100]));
   rows.push([]); rows.push(["Updated "+new Date().toLocaleString("en-IN")+" by "+(S.user||"")]);
-  try{ await gas({op:"report",rows}); toast("Stock Report tab updated"); }catch(e){ toast(e.message,1); } btn.disabled=false; }
+  try{ if(IS_API) await apiCall({op:"report",rows}); else await gas({op:"report",rows}); toast("Stock Report tab updated"); }catch(e){ toast(e.message,1); } btn.disabled=false; }
 function templateCsv(){ download("items-template.csv", csv([["sku","name","category","type","unit","unit_cost","sell_price","reorder_level","reorder_qty","opening_qty"],["CH-001","Classic Salted Chips 52g","Chips","Product","Pcs","16","20","40","120","100"]])); }
 function parseCsv(text){ const rows=[]; let row=[],f="",q=false; text=text.replace(/^﻿/,"");
   for(let i=0;i<text.length;i++){ const c=text[i]; if(q){ if(c==='"'){ if(text[i+1]==='"'){f+='"';i++;} else q=false; } else f+=c; }
@@ -432,7 +449,8 @@ async function importItems(){ const file=$("#csvf").files[0]; if(!file) return t
 
 // ---------------- auth
 async function boot(){
-  if(!IS_GAS && !LIVE && CFG.GSHEET_APP_URL && !/[?&]demo\b/.test(location.search)){ location.replace(CFG.GSHEET_APP_URL); return; }
+  if(IS_API){ if(!getAuth()) return showPinLogin();
+    try{ await reload(); render(); }catch(e){ if(e.auth){ setAuth(null); showPinLogin(e.message); } else showLoadError(e); } return; }
   if(LIVE){ const h=new URLSearchParams(location.hash.slice(1)); const linkType=h.get("type"); const linkErr=h.get("error_description");
     sb=window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
     const {data}=await sb.auth.getSession();
@@ -442,8 +460,18 @@ async function boot(){
     if(linkType==="invite"||linkType==="recovery"||linkType==="signup") return showSetPassword(linkType);
     sb.auth.onAuthStateChange((ev,session)=>{ if(ev==="SIGNED_OUT"||!session){ S.user=null; showLogin(); } }); }
   else if(!IS_GAS){ if(CFG.SUPABASE_URL && !window.supabase) toast("Couldn't load Supabase library — running in demo mode",1); S.user="Demo user"; }
-  try{ await DB.init(); await reload(); render(); }catch(e){ $("#app").innerHTML=`<main><div class="card"><h2>Couldn't load data</h2><p>${esc(e.message)}</p><p class="muted">${IS_GAS?"Check that this Google Sheet is shared with your Google account as an <b>Editor</b>, and that the owner ran <code>setup</code> in Apps Script.":"Check that you ran <code>supabase-setup.sql</code> in the Supabase SQL editor, and that config.js has the right URL and key."}</p><button class="b" onclick="location.reload()">Retry</button></div></main>`; }
-}
+  try{ await DB.init(); await reload(); render(); }catch(e){ showLoadError(e); } }
+function showLoadError(e){ $("#app").innerHTML=`<main><div class="card"><h2>Couldn't load data</h2><p>${esc(e.message)}</p><p class="muted">${IS_API?"Check your internet connection and try again.":IS_GAS?"Check that this Google Sheet is shared with your Google account as an <b>Editor</b>, and that the owner ran <code>setup</code> in Apps Script.":"Check that you ran <code>supabase-setup.sql</code> in the Supabase SQL editor, and that config.js has the right URL and key."}</p><button class="b" onclick="location.reload()">Retry</button></div></main>`; }
+function showPinLogin(err){ $("#app").innerHTML=`<div class="login"><div class="card"><h2 style="font-size:18px">${esc(CFG.BUSINESS_NAME&&CFG.BUSINESS_NAME!=="My Business"?CFG.BUSINESS_NAME:"Inventory")} — sign in</h2>
+  ${err?`<p style="color:var(--red);margin-top:0">${esc(err)}</p>`:""}
+  <form onsubmit="pinLogin(event)"><input name="name" placeholder="Your name" required maxlength="60" autocomplete="name" value="${esc((getAuth()||{}).name||localStorage.getItem("inv_last_name")||"")}"><input name="pin" type="password" inputmode="numeric" placeholder="Team PIN" required autocomplete="current-password"><button class="b" style="width:100%">Sign in</button></form>
+  <p class="muted">Ask your admin for the team PIN. Your name is saved with every entry you make.</p></div></div>`; }
+async function pinLogin(e){ e.preventDefault(); const f=e.target, b=f.querySelector("button"); const auth={name:f.name.value.trim(),pin:f.pin.value.trim()};
+  b.disabled=true; b.textContent="Signing in…";
+  try{ const r=await apiCall({op:"load"},auth); setAuth(auth); try{ localStorage.setItem("inv_last_name",auth.name); }catch(_){}
+    S.user=auth.name; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; }
+    TABLES.forEach(t=>S.d[t]=r.data[t]||[]); compute(); render(); }
+  catch(err){ b.disabled=false; b.textContent="Sign in"; toast(err.message,1); } }
 function showLogin(){ $("#app").innerHTML=`<div class="login"><div class="card"><h2 style="font-size:18px">${esc(CFG.BUSINESS_NAME||"Inventory")} — sign in</h2>
   <form onsubmit="login(event)"><input name="email" type="email" placeholder="Email" required autocomplete="username"><input name="pw" type="password" placeholder="Password" required autocomplete="current-password"><button class="b" style="width:100%">Sign in</button></form>
   <p class="muted"><button class="lnk" onclick="forgotPw()">Forgot password?</button> · No login? Ask your admin to invite you.</p></div></div>`; }
@@ -460,7 +488,7 @@ async function login(e){ e.preventDefault(); const f=e.target; const b=f.querySe
   const {data,error}=await sb.auth.signInWithPassword({email:f.email.value.trim(),password:f.pw.value}); b.disabled=false;
   if(error) return toast(error.message==="Invalid login credentials"?"Wrong email or password":error.message,1);
   S.user=data.user.email; try{ await reload(); render(); }catch(err){ toast(err.message,1); } }
-async function logout(){ await sb.auth.signOut(); location.reload(); }
+async function logout(){ if(IS_API){ setAuth(null); return showPinLogin(); } await sb.auth.signOut(); location.reload(); }
 async function resetDemo(){ if(await ask("Reset demo data back to the sample?","Reset")){ Local.reset(); location.reload(); } }
 
 // ---------------- demo seed

@@ -7,8 +7,10 @@ Your team shares the same live data, and each person signs in with their own log
 sales, purchases, transfers, adjustments and production entries · bill of materials · stock by location ·
 history with filters · import items and opening stock from CSV · export to CSV.
 
-**Live app (Google Sheet):** https://hunny352.github.io/inventory-app/ — redirects to the Google Apps Script app.
-Data: Google Sheet *Inventory App Data* (owner hunnyt945@gmail.com). Apps Script project: *Inventory App* (standalone, `SHEET_ID` set in Code.gs).
+**Live app:** https://hunny352.github.io/inventory-app/ — opens in any browser (no Google login). Sign in with your name + the team PIN.
+- Data: Google Sheet *Inventory App Data* (owner hunnyt945@gmail.com). **Team PIN** is in its *Settings* tab — change it there any time.
+- Connection: Apps Script project *Inventory App* (standalone, `SHEET_ID` set in Code.gs), deployment "API for GitHub app" — Execute as **Me**, access **Anyone**; URL in `config.js` → `GSHEET_API_URL`.
+- After 10 wrong PINs the app locks for 15 minutes. Every entry records the name typed at sign-in.
 **Demo** (sample data, saved only in your browser): https://hunny352.github.io/inventory-app/?demo
 
 ## Choose where your team's data lives

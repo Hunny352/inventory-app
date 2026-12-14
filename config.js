@@ -7,8 +7,9 @@
 window.APP_CONFIG = {
   SUPABASE_URL: "",        // Supabase not used — this app runs on Google Sheet (see README)
   SUPABASE_ANON_KEY: "",
-  // The live Google Sheet app. Visiting the GitHub link redirects here (add ?demo to see demo mode instead).
-  GSHEET_APP_URL: "https://script.google.com/macros/s/AKfycbx7m8xMctXA9yYuhW4nssk2k5x2p8DdutBYNP0Vwn-QjvhGvq2VJdHpoFuVBpo3LPI/exec",
+  // Google Sheet connection (Apps Script web app: Execute as Me, Access Anyone). Login = name + team PIN
+  // (Settings tab of the "Inventory App Data" Sheet). Add ?demo to the link to see demo mode instead.
+  GSHEET_API_URL: "https://script.google.com/macros/s/AKfycbxY6_QK6c8xyvS09FIjWMeyRwjprTz0oYIbizMpf3UrxzKfahZ3n1yK7XQh4c3-j_GB/exec",
   BUSINESS_NAME: "My Business",
   CURRENCY: "₹"
 };
