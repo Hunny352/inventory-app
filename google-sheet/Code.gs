@@ -26,7 +26,7 @@ var TABLES = {
 var NUM_COLS = ['id','lead_days','vendor_id','unit_cost','sell_price','reorder_level','reorder_qty','finished_item_id','material_item_id','qty_per_unit','item_id','location_id','to_location_id','qty','unit_price','discount'];
 var BOOL_COLS = ['active'];
 var UNIQUE = { items: 'sku', locations: 'name', vendors: 'name' };
-var TX_TYPES = ['purchase','sale','adjustment','transfer','production','consume'];
+var TX_TYPES = ['purchase','bom','sale','adjustment','transfer','production','consume'];
 
 // ---------------------------------------------------------------- web app
 function doGet() {

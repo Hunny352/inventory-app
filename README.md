@@ -3,8 +3,8 @@
 A free inventory app for a small business with several locations. It runs in any browser, on a phone or a laptop.
 Your team shares the same live data, and each person signs in with their own login.
 
-**What it does:** dashboard (KPIs, monthly revenue and profit, top 10 products, category view, reorder list) ·
-sales, purchases, transfers, adjustments and production entries · bill of materials · stock by location ·
+**What it does:** dashboard (stock KPIs, purchase vs BOM-issue values by month, top issued items, category view, reorder list) ·
+**invoice-wise purchases** and **BOM issues** with multiple items per document, transfers, adjustments and production entries · bill of materials · stock by location ·
 history with filters · import items and opening stock from CSV · export to CSV.
 
 **Live app:** https://hunny352.github.io/inventory-app/ — opens in any browser (no Google login). Sign in with your **User ID + password**.
@@ -73,7 +73,10 @@ The anon key is safe to publish: row-level security in `supabase-setup.sql` allo
 1. **Setup:** add your locations (warehouse, stores, sites) and your vendors.
 2. **Items:** add items one at a time, or use **Setup → Import items from CSV** for hundreds at once.
    Click **Download template** for the right columns. An `opening_qty` column loads your current stock.
-3. **+ New Entry:** log sales, purchases, transfers, adjustments and production. Stock updates as soon as you save.
+3. **+ New Entry:**
+   - **BOM Issue** — material going to a client / project: warehouse, client, BOM no., date, then add any number of items + qty → Save. Stock goes down.
+   - **Purchase** — one supplier invoice: vendor, invoice no., date, warehouse, then add items with qty + rate → Save. Stock goes up; the item's unit cost updates to the latest rate (Admin).
+   - Transfer, Adjustment, Production as before. (Sales was removed.)
 
 - An item that has transactions can't be deleted; mark it *inactive* instead. Deleting a production entry also puts back the materials it used.
 - Every entry records the email of the person who made it.

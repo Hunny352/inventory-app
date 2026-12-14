@@ -36,7 +36,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .tw{overflow:auto;max-height:65vh}
 .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
 .p-out{background:#fde2dd;color:var(--red)} .p-low{background:#fdf0cf;color:var(--amber)} .p-ok{background:#dff3e6;color:var(--green)} .p-none{background:#edf0f4;color:var(--grey)}
-.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
+.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-bom{color:#c05621} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 input,select,textarea{font:inherit;padding:8px 10px;border:1px solid #cbd2dc;border-radius:7px;background:#fff;min-width:0}
 input:focus,select:focus,textarea:focus{outline:2px solid #90cdf4;border-color:#90cdf4}
@@ -80,7 +80,8 @@ const IS_API = !IS_GAS && !!CFG.GSHEET_API_URL && !/[?&]demo\b/.test(location.se
 const LIVE = !IS_GAS && !IS_API && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);  // Supabase mode
 const MODE = IS_GAS ? "gsheet" : IS_API ? "gsheet-api" : LIVE ? "supabase" : "demo";
 const TABLES = ["locations","vendors","items","bom","transactions"];
-const TYPES = {purchase:"Purchase",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
+const TYPES = {purchase:"Purchase",bom:"BOM Issue",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
+const OUT_TYPES = ["bom","sale","consume"];
 const REASONS = ["Damaged","Expired","Lost / Theft","Stock count correction","Sample / Free","Customer return"];
 
 // ---------------- helpers
@@ -158,24 +159,25 @@ const Api = {
 const DB = IS_GAS ? Gas : IS_API ? Api : LIVE ? Remote : Local;
 
 // ---------------- state
-const S = { tab:"dash", user:null, d:{locations:[],vendors:[],items:[],bom:[],transactions:[]}, year:new Date().getFullYear(), loc:null, entryType:"sale" };
+const S = { tab:"dash", user:null, d:{locations:[],vendors:[],items:[],bom:[],transactions:[]}, year:new Date().getFullYear(), loc:null, entryType:"bom", hdr:{}, lines:{} };
 async function reload(){ if(DB.loadAll){ const d=await DB.loadAll(); TABLES.forEach(t=>S.d[t]=d[t]||[]); } else { const res=await Promise.all(TABLES.map(t=>DB.all(t))); TABLES.forEach((t,i)=>S.d[t]=res[i]); } compute(); }
 
 function compute(){
   const {items,transactions}=S.d;
-  const by={}; items.forEach(i=>by[i.id]={...i,stock:0,loc:{},purchased:0,produced:0,used:0,sold:0,adjusted:0,revenue:0,cogs:0,last_sale:null});
+  const by={}; items.forEach(i=>by[i.id]={...i,stock:0,loc:{},purchased:0,purchasedValue:0,produced:0,used:0,issued:0,issuedValue:0,sold:0,adjusted:0,last_in:null,last_out:null});
   const add=(it,loc,q)=>{ if(!it||loc==null) return; it.stock+=q; it.loc[loc]=(it.loc[loc]||0)+q; };
   for(const t of transactions){ const it=by[t.item_id]; if(!it) continue; const q=num(t.qty);
     switch(t.type){
-      case "purchase": add(it,t.location_id,q); it.purchased+=q; break;
-      case "sale": add(it,t.location_id,-q); it.sold+=q; it.revenue+=q*num(t.unit_price)-num(t.discount); it.cogs+=q*num(t.unit_cost); if(!it.last_sale||t.tx_date>it.last_sale) it.last_sale=t.tx_date; break;
+      case "purchase": add(it,t.location_id,q); it.purchased+=q; it.purchasedValue+=q*num(t.unit_cost); if(!it.last_in||t.tx_date>it.last_in) it.last_in=t.tx_date; break;
+      case "bom": add(it,t.location_id,-q); it.issued+=q; it.issuedValue+=q*num(t.unit_cost); if(!it.last_out||t.tx_date>it.last_out) it.last_out=t.tx_date; break;
+      case "sale": add(it,t.location_id,-q); it.sold+=q; if(!it.last_out||t.tx_date>it.last_out) it.last_out=t.tx_date; break;   // legacy
       case "adjustment": add(it,t.location_id,q); it.adjusted+=q; break;
       case "transfer": add(it,t.location_id,-q); add(it,t.to_location_id,q); break;
       case "production": add(it,t.location_id,q); it.produced+=q; break;
       case "consume": add(it,t.location_id,-q); it.used+=q; break;
     } }
-  for(const it of Object.values(by)){ it.value=it.stock*num(it.unit_cost); it.profit=it.revenue-it.cogs; it.margin=it.revenue?it.profit/it.revenue:0;
-    it.status = it.stock<=0?"Out of Stock": it.stock<=num(it.reorder_level)?"Low Stock": (it.type!=="Material"&&it.sold===0)?"No Sales":"In Stock"; }
+  for(const it of Object.values(by)){ it.value=it.stock*num(it.unit_cost);
+    it.status = it.stock<=0?"Out of Stock": it.stock<=num(it.reorder_level)?"Low Stock":"In Stock"; }
   S.calc=by;
 }
 const itemById = id => S.calc[id];
@@ -201,18 +203,19 @@ const after={};
 // ---------------- dashboard
 function vDash(){
   const all=Object.values(S.calc).filter(i=>i.active!==false);
-  const yrs=[...new Set(S.d.transactions.filter(t=>t.type==="sale").map(t=>+t.tx_date.slice(0,4)))].concat(new Date().getFullYear()); const years=[...new Set(yrs)].sort((a,b)=>b-a);
-  const sales=S.d.transactions.filter(t=>t.type==="sale"&&+t.tx_date.slice(0,4)===S.year);
-  const m=Array.from({length:12},()=>({r:0,c:0,u:0}));
-  let R=0,C=0,U=0; const prodRev={};
-  for(const t of sales){ const mo=+t.tx_date.slice(5,7)-1, q=num(t.qty), r=q*num(t.unit_price)-num(t.discount), c=q*num(t.unit_cost); m[mo].r+=r; m[mo].c+=c; m[mo].u+=q; R+=r; C+=c; U+=q;
-    const p=prodRev[t.item_id]||(prodRev[t.item_id]={r:0,c:0,u:0}); p.r+=r; p.c+=c; p.u+=q; }
-  const P=R-C; const maxv=Math.max(1,...m.map(x=>x.r));
+  const yrs=[...new Set(S.d.transactions.map(t=>+String(t.tx_date).slice(0,4)).filter(Boolean))].concat(new Date().getFullYear()); const years=[...new Set(yrs)].sort((a,b)=>b-a);
+  const tx=S.d.transactions.filter(t=>+String(t.tx_date).slice(0,4)===S.year);
+  const m=Array.from({length:12},()=>({p:0,i:0}));
+  let PV=0,PU=0,IV=0,IU=0; const invs=new Set(), boms=new Set(), byItem={};
+  for(const t of tx){ const mo=+t.tx_date.slice(5,7)-1, q=num(t.qty), v=q*num(t.unit_cost);
+    if(t.type==="purchase"){ m[mo].p+=v; PV+=v; PU+=q; invs.add((t.party||"")+"|"+(t.ref||t.batch_id||t.id)); }
+    if(t.type==="bom"){ m[mo].i+=v; IV+=v; IU+=q; boms.add(t.batch_id||t.id); const b=byItem[t.item_id]||(byItem[t.item_id]={q:0,v:0}); b.q+=q; b.v+=v; } }
+  const maxv=Math.max(1,...m.map(x=>Math.max(x.p,x.i)));
   const out=all.filter(i=>i.status==="Out of Stock"), low=all.filter(i=>i.status==="Low Stock");
   const reorder=[...out,...low];
-  const top=Object.entries(prodRev).map(([id,v])=>({it:itemById(+id),...v})).filter(x=>x.it).sort((a,b)=>b.r-a.r).slice(0,10);
-  const cats={}; all.forEach(i=>{ const k=i.category||"Uncategorised"; const c=cats[k]||(cats[k]={u:0,v:0,r:0,p:0}); c.u+=i.stock; c.v+=i.value; });
-  Object.entries(prodRev).forEach(([id,v])=>{ const it=itemById(+id); if(!it) return; const c=cats[it.category||"Uncategorised"]||(cats[it.category||"Uncategorised"]={u:0,v:0,r:0,p:0}); c.r+=v.r; c.p+=v.r-v.c; });
+  const top=Object.entries(byItem).map(([id,v])=>({it:itemById(+id),...v})).filter(x=>x.it).sort((a,b)=>b.q-a.q).slice(0,10);
+  const cats={}; all.forEach(i=>{ const k=i.category||"Uncategorised"; const c=cats[k]||(cats[k]={u:0,v:0,iq:0}); c.u+=i.stock; c.v+=i.value; });
+  Object.entries(byItem).forEach(([id,v])=>{ const it=itemById(+id); if(!it) return; const k=it.category||"Uncategorised"; (cats[k]||(cats[k]={u:0,v:0,iq:0})).iq+=v.q; });
   const MN=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   return `
   <div class="kpis">
@@ -222,34 +225,37 @@ function vDash(){
     <div class="kpi ${out.length?"bad":""}"><div class="l">Out of stock</div><div class="v">${out.length}</div></div>
     <div class="kpi ${low.length?"warn":""}"><div class="l">Low stock</div><div class="v">${low.length}</div></div>
   </div>
-  <div class="row"><b>Sales for</b> <select onchange="S.year=+this.value;render()">${years.map(y=>`<option ${y===S.year?"selected":""}>${y}</option>`).join("")}</select></div>
+  <div class="row"><b>Year</b> <select onchange="S.year=+this.value;render()">${years.map(y=>`<option ${y===S.year?"selected":""}>${y}</option>`).join("")}</select></div>
   <div class="kpis">
-    <div class="kpi"><div class="l">Revenue</div><div class="v">${fmtM(R)}</div></div>
-    <div class="kpi"><div class="l">Cost of goods sold</div><div class="v">${fmtM(C)}</div></div>
-    <div class="kpi"><div class="l">Gross profit</div><div class="v">${fmtM(P)}</div></div>
-    <div class="kpi"><div class="l">Margin</div><div class="v">${R?(P/R*100).toFixed(1):"0.0"}%</div></div>
-    <div class="kpi"><div class="l">Units sold</div><div class="v">${fmtN(U)}</div></div>
+    <div class="kpi"><div class="l">Purchase invoices</div><div class="v">${invs.size}</div></div>
+    <div class="kpi"><div class="l">Purchase value</div><div class="v">${fmtM(PV)}</div></div>
+    <div class="kpi"><div class="l">BOM issues</div><div class="v">${boms.size}</div></div>
+    <div class="kpi"><div class="l">Units issued</div><div class="v">${fmtN(IU)}</div></div>
+    <div class="kpi"><div class="l">Issued value (cost)</div><div class="v">${fmtM(IV)}</div></div>
   </div>
   <div class="grid2">
-    <div class="card"><h2>Monthly revenue &amp; profit — ${S.year}</h2>
-      <div class="bars">${m.map((x,i)=>`<div class="c" title="${MN[i]}: revenue ${fmtM(x.r)}, profit ${fmtM(x.r-x.c)}"><div class="bw"><div class="r" style="height:${x.r/maxv*100}%"></div><div class="p" style="height:${Math.max(0,x.r-x.c)/maxv*100}%"></div></div><div class="m">${MN[i]}</div></div>`).join("")}</div>
-      <div class="legend"><i style="background:var(--navy2)"></i>Revenue<i style="background:#68d391"></i>Profit</div></div>
+    <div class="card"><h2>Monthly purchase vs BOM issue (value) — ${S.year}</h2>
+      <div class="bars">${m.map((x,i)=>`<div class="c" title="${MN[i]}: purchase ${fmtM(x.p)}, issued ${fmtM(x.i)}"><div class="bw"><div class="r" style="height:${x.p/maxv*100}%"></div><div class="p" style="height:${x.i/maxv*100}%;background:#f6ad55"></div></div><div class="m">${MN[i]}</div></div>`).join("")}</div>
+      <div class="legend"><i style="background:var(--navy2)"></i>Purchase<i style="background:#f6ad55"></i>BOM issue</div>${PV||IV?"":`<p class="muted">Values need item rates — add Unit Cost to items or enter rates on purchase invoices.</p>`}</div>
     <div class="card"><h2>Reorder list (${reorder.length})</h2>
-      ${reorder.length?`<div class="tw" style="max-height:220px"><table><tr><th>Item</th><th>Status</th><th class="n">Stock</th><th class="n">Order</th><th>Vendor</th></tr>
-      ${reorder.map(i=>`<tr><td>${esc(i.name)}<div class="muted">${esc(i.sku)}</div></td><td>${pill(i.status)}</td><td class="n">${fmtN(i.stock)}</td><td class="n">${fmtN(i.reorder_qty)}</td><td>${esc(vendName(i.vendor_id))}</td></tr>`).join("")}</table></div>`:`<p class="muted">Nothing to reorder. 👍</p>`}</div>
+      ${reorder.length?`<div class="tw" style="max-height:220px"><table><tr><th>Item</th><th>Status</th><th class="n">Stock</th><th class="n">Reorder at</th><th>Vendor</th></tr>
+      ${reorder.map(i=>`<tr><td>${esc(i.name)}<div class="muted">${esc(i.sku)}</div></td><td>${pill(i.status)}</td><td class="n">${fmtN(i.stock)}</td><td class="n">${fmtN(i.reorder_level)}</td><td>${esc(vendName(i.vendor_id))}</td></tr>`).join("")}</table></div>`:`<p class="muted">Nothing to reorder. 👍</p>`}</div>
   </div>
   <div class="grid2">
-    <div class="card"><h2>Top 10 products — ${S.year}</h2>${top.length?`<table><tr><th>#</th><th>Item</th><th class="n">Units</th><th class="n">Revenue</th><th class="n">Margin</th></tr>
-      ${top.map((x,k)=>`<tr><td>${k+1}</td><td>${esc(x.it.name)}</td><td class="n">${fmtN(x.u)}</td><td class="n">${fmtM(x.r)}</td><td class="n">${x.r?((x.r-x.c)/x.r*100).toFixed(1):"0.0"}%</td></tr>`).join("")}</table>`:`<p class="muted">No sales in ${S.year}.</p>`}</div>
-    <div class="card"><h2>By category</h2><table><tr><th>Category</th><th class="n">Units</th><th class="n">Stock value</th><th class="n">Revenue ${S.year}</th><th class="n">Profit</th></tr>
-      ${Object.entries(cats).sort((a,b)=>b[1].r-a[1].r).map(([k,c])=>`<tr><td>${esc(k)}</td><td class="n">${fmtN(c.u)}</td><td class="n">${fmtM(c.v)}</td><td class="n">${fmtM(c.r)}</td><td class="n">${fmtM(c.p)}</td></tr>`).join("")}</table></div>
+    <div class="card"><h2>Top 10 issued items — ${S.year}</h2>${top.length?`<table><tr><th>#</th><th>Item</th><th class="n">Qty issued</th><th class="n">Value</th></tr>
+      ${top.map((x,k)=>`<tr><td>${k+1}</td><td>${esc(x.it.name)}</td><td class="n">${fmtN(x.q)} ${esc(x.it.unit||"")}</td><td class="n">${fmtM(x.v)}</td></tr>`).join("")}</table>`:`<p class="muted">No BOM issues in ${S.year}.</p>`}</div>
+    <div class="card"><h2>By category</h2><table><tr><th>Category</th><th class="n">Units in stock</th><th class="n">Stock value</th><th class="n">Issued ${S.year}</th></tr>
+      ${Object.entries(cats).sort((a,b)=>b[1].u-a[1].u).map(([k,c])=>`<tr><td>${esc(k)}</td><td class="n">${fmtN(c.u)}</td><td class="n">${fmtM(c.v)}</td><td class="n">${fmtN(c.iq)}</td></tr>`).join("")}</table></div>
   </div>`;
 }
 
 // ---------------- new entry
+const ENTRY_TABS=["bom","purchase","transfer","adjustment","production"];
+const segBar = t => `<div class="seg">${ENTRY_TABS.map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';render()">${TYPES[k]}</button>`).join("")}</div>`;
 function vEntry(){
   const t=S.entryType;
   if(!S.d.locations.length || !S.d.items.length) return `<div class="card"><h2>New entry</h2><p>First add at least one <b>location</b> and one <b>item</b> in <button class="lnk" onclick="go('setup')">Setup</button> / <button class="lnk" onclick="go('items')">Items</button>.</p></div>`;
+  if(t==="bom"||t==="purchase") return vMulti(t);
   const f=[]; const L=(lab,html,wide)=>f.push(`<label class="${wide?"wide":""}">${lab}${html}</label>`);
   const finished = new Set(S.d.bom.map(b=>b.finished_item_id));
   L("Date",`<input type="date" name="tx_date" value="${today()}" required>`);
@@ -258,18 +264,90 @@ function vEntry(){
   if(t==="transfer") L("To location",`<select name="to_location_id" required>${locOptions(S.d.locations[1]&&S.d.locations[1].id)}</select>`);
   L(t==="adjustment"?"Qty change (+ add / − remove)":"Quantity",`<input type="number" name="qty" step="any" required ${t==="adjustment"?"":'min="0.001"'} oninput="entryTotal()">`);
   if(t==="purchase"){ L("Unit cost ("+CUR+")",`<input type="number" name="unit_cost" step="any" min="0" oninput="entryTotal()">`); L("Vendor",`<select name="party"><option value=""></option>${S.d.vendors.map(v=>`<option>${esc(v.name)}</option>`).join("")}</select>`); L("PO / bill no.",`<input name="ref">`); L("Update item's unit cost?",`<select name="upd_cost"><option value="1">Yes, use this cost</option><option value="">No</option></select>`); }
-  if(t==="sale"){ L("Unit price ("+CUR+")",`<input type="number" name="unit_price" step="any" min="0" oninput="entryTotal()">`); L("Discount ("+CUR+", total)",`<input type="number" name="discount" step="any" min="0" value="0" oninput="entryTotal()">`); L("Customer",`<input name="party" placeholder="Walk-in">`); L("Invoice / order no.",`<input name="ref">`); }
   if(t==="adjustment") L("Reason",`<select name="reason">${REASONS.map(r=>`<option>${r}</option>`).join("")}</select>`);
   if(t==="production") L("Batch no.",`<input name="ref">`);
   L("Notes",`<input name="notes">`, true);
   return `<div class="card"><h2>New entry</h2>
-    <div class="seg">${["sale","purchase","transfer","adjustment","production"].map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';render()">${TYPES[k]}</button>`).join("")}</div>
+    ${segBar(t)}
     <form id="ef" class="form" onsubmit="saveEntry(event)">${f.join("")}
       <div class="wide" style="grid-column:1/-1"><div id="einfo" class="hint" style="display:none"></div>
       <button class="b" type="submit">Save ${TYPES[t].toLowerCase()}</button> <span id="etot" class="muted"></span></div></form>
     ${t==="production"?`<p class="muted">Only items that have a Bill of Materials appear here (Setup → Bill of Materials). Materials are deducted automatically from the same location.</p>`:""}
   </div>${recentList(8)}`;
 }
+// ---------------- multi-item entry: BOM Issue / Purchase invoice
+const itemLabel = i => `${i.sku} — ${i.name}`;
+function findItemByLabel(v){ v=String(v||"").trim(); if(!v) return null; const sku=v.split(" — ")[0].trim().toLowerCase();
+  return activeItems().find(i=>i.sku.toLowerCase()===sku) || activeItems().find(i=>i.name.toLowerCase()===v.toLowerCase()) || null; }
+function mHdr(t){ return S.hdr[t]||(S.hdr[t]={tx_date:today(),location_id:(S.d.locations[0]||{}).id,party:"",ref:"",notes:""}); }
+function mLines(t){ return S.lines[t]||(S.lines[t]=[]); }
+function vMulti(t){
+  const H=mHdr(t), Ls=mLines(t), P=t==="purchase";
+  if(!S.d.locations.some(l=>l.id==H.location_id)) H.location_id=(S.d.locations[0]||{}).id;
+  const parties = P ? S.d.vendors.map(v=>v.name) : [...new Set(S.d.transactions.filter(x=>x.type==="bom"&&x.party).map(x=>x.party))].sort();
+  const total = Ls.reduce((s,l)=>s+l.qty*num(l.rate),0);
+  const need = {}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
+  const rows = Ls.map((l,k)=>{ const it=itemById(l.item_id); const have=(it.loc[H.location_id]||0); const short=!P&&need[l.item_id]>have;
+    return `<tr><td>${esc(it.name)}<div class="muted">${esc(it.sku)}${P?"":` · at ${esc(locName(+H.location_id))}: ${fmtN(have)} ${esc(it.unit||"")}`}</div></td>
+      <td class="n" style="${short?"color:var(--red);font-weight:700":""}">${fmtN(l.qty)} ${esc(it.unit||"")}</td>
+      ${P?`<td class="n">${fmtM2(l.rate)}</td><td class="n">${fmtM2(l.qty*num(l.rate))}</td>`:""}
+      <td style="text-align:center"><button class="x" onclick="mDel('${t}',${k})">✕</button></td></tr>`; }).join("");
+  return `<div class="card"><h2>${P?"Purchase invoice":"BOM Issue (material to client / project)"}</h2>${segBar(t)}
+    <form class="form" id="mh" oninput="mHdrInput('${t}',event)" onsubmit="event.preventDefault()">
+      <label>Warehouse (stock ${P?"in":"out"})<select name="location_id">${locOptions(H.location_id)}</select></label>
+      <label>${P?"Vendor / Supplier *":"Client / Project *"}<input name="party" list="mparties" value="${esc(H.party)}" placeholder="${P?"Select or type vendor":"Select or type client"}" autocomplete="off"><datalist id="mparties">${parties.map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label>
+      <label>${P?"Invoice no. *":"BOM / Requisition no."}<input name="ref" value="${esc(H.ref)}" placeholder="${P?"e.g. INV-1045":"optional"}"></label>
+      <label>${P?"Invoice date":"Date"}<input type="date" name="tx_date" value="${esc(H.tx_date)}"></label>
+      <label class="wide">Remarks<input name="notes" value="${esc(H.notes)}" placeholder="${P?"PO no., transport, terms…":"Site, project, terms…"}"></label>
+    </form>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <form class="row" id="ml" onsubmit="mAdd(event,'${t}')" style="align-items:flex-end">
+      <label style="flex:3;min-width:200px;font-size:12px;font-weight:600;color:#4a5568;display:flex;flex-direction:column;gap:4px">Item
+        <input name="item" list="mitems" placeholder="Type item name or SKU" autocomplete="off" required oninput="mItemPicked('${t}',this)"><datalist id="mitems">${activeItems().map(i=>`<option value="${esc(itemLabel(i))}">`).join("")}</datalist></label>
+      <label style="flex:1;min-width:80px;font-size:12px;font-weight:600;color:#4a5568;display:flex;flex-direction:column;gap:4px">Qty<input name="qty" type="number" step="any" min="0.001" required></label>
+      ${P?`<label style="flex:1;min-width:90px;font-size:12px;font-weight:600;color:#4a5568;display:flex;flex-direction:column;gap:4px">Rate (${CUR})<input name="rate" type="number" step="any" min="0"></label>`:""}
+      <button class="b" style="background:var(--green)">+ Add</button>
+    </form>
+    <div id="mhint" class="muted" style="min-height:16px;margin:4px 0 8px"></div>
+    <div class="tw"><table><tr><th>Item</th><th class="n">Qty</th>${P?`<th class="n">Rate</th><th class="n">Amount</th>`:""}<th style="text-align:center">Del</th></tr>
+      ${rows||`<tr><td colspan="${P?5:3}" class="muted" style="text-align:center">No items added.</td></tr>`}
+      ${P&&Ls.length?`<tr><td colspan="3" class="n"><b>Invoice total</b></td><td class="n"><b>${fmtM2(total)}</b></td><td></td></tr>`:""}</table></div>
+    <div class="row" style="margin-top:12px"><button class="b" id="msave" onclick="mSave('${t}')" ${Ls.length?"":"disabled"} style="flex:1;padding:12px">${P?`Save purchase invoice (${Ls.length} item${Ls.length===1?"":"s"})`:`Save BOM issue (${Ls.length} item${Ls.length===1?"":"s"})`}</button>
+      ${Ls.length?`<button class="b2" onclick="mClear('${t}')">Clear</button>`:""}</div>
+  </div>${recentList(8)}`;
+}
+function mHdrInput(t,e){ const H=mHdr(t), el=e.target; if(!el.name) return; H[el.name]=el.name==="location_id"?+el.value:el.value; if(el.name==="location_id") render(); }
+function mItemPicked(t,inp){ const it=findItemByLabel(inp.value); const h=$("#mhint"); if(!it){ h.textContent=""; return; }
+  const H=mHdr(t); h.innerHTML=`${esc(it.name)} — stock ${S.d.locations.map(l=>`${esc(l.name)}: <b>${fmtN(it.loc[l.id]||0)}</b>`).join(" · ")} ${esc(it.unit||"")} ${pill(it.status)}`;
+  const r=$("#ml").rate; if(r && !r.value && num(it.unit_cost)) r.value=it.unit_cost; }
+function mAdd(e,t){ e.preventDefault(); const f=e.target, it=findItemByLabel(f.item.value); if(!it) return toast("Choose an item from the list",1);
+  const q=num(f.qty.value); if(!(q>0)) return toast("Enter a quantity",1);
+  const rate=f.rate?num(f.rate.value):0; const Ls=mLines(t);
+  const ex=Ls.find(l=>l.item_id===it.id && (t!=="purchase"||num(l.rate)===rate));
+  if(ex) ex.qty=Math.round((ex.qty+q)*1000)/1000; else Ls.push({item_id:it.id,qty:q,rate});
+  render(); const nf=$("#ml"); if(nf) nf.item.focus(); }
+function mDel(t,k){ mLines(t).splice(k,1); render(); }
+async function mClear(t){ if(await ask("Remove all items from this list?","Clear")){ S.lines[t]=[]; render(); } }
+async function mSave(t){ const H=mHdr(t), Ls=mLines(t), P=t==="purchase"; const btn=$("#msave");
+  if(!Ls.length) return toast("Add at least one item",1);
+  if(!String(H.party).trim()) return toast(P?"Enter the vendor":"Enter the client / project",1);
+  if(P && !String(H.ref).trim()) return toast("Enter the invoice number",1);
+  if(!H.tx_date) return toast("Choose a date",1);
+  const loc=+H.location_id;
+  if(P){ const dup=S.d.transactions.some(x=>x.type==="purchase"&&String(x.ref||"").trim().toLowerCase()===H.ref.trim().toLowerCase()&&String(x.party||"").trim().toLowerCase()===H.party.trim().toLowerCase());
+    if(dup && !(await ask(`Invoice ${H.ref} from ${H.party} is already entered.\n\nSave it again anyway?`,"Save anyway"))) return; }
+  else { const need={}; Ls.forEach(l=>need[l.item_id]=(need[l.item_id]||0)+l.qty);
+    const short=Object.entries(need).filter(([id,q])=>(itemById(+id).loc[loc]||0)<q).map(([id,q])=>{ const it=itemById(+id); return `${it.name}: need ${fmtN(q)}, have ${fmtN(it.loc[loc]||0)}`; });
+    if(short.length && !(await ask("Not enough stock at "+locName(loc)+":\n\n"+short.join("\n")+"\n\nSave anyway?","Save anyway"))) return; }
+  const batch=uuid();
+  const rows=Ls.map(l=>{ const it=itemById(l.item_id); return {tx_date:H.tx_date,type:t,item_id:l.item_id,location_id:loc,qty:l.qty,unit_cost:P?num(l.rate):num(it.unit_cost),party:H.party.trim(),ref:H.ref.trim()||null,notes:H.notes.trim()||null,batch_id:batch}; });
+  btn.disabled=true; btn.textContent="Saving…";
+  try{ await DB.insert("transactions", rows);
+    if(P && isAdmin()){ for(const l of Ls){ const it=itemById(l.item_id); if(num(l.rate)>0 && num(l.rate)!==num(it.unit_cost)) await DB.update("items", it.id, {unit_cost:num(l.rate)}); } }
+    const msg=`${P?"Invoice "+H.ref:"BOM issue"+(H.ref?" "+H.ref:"")} saved — ${Ls.length} item${Ls.length===1?"":"s"}${P?", "+fmtM2(Ls.reduce((s,l)=>s+l.qty*num(l.rate),0)):""}`;
+    S.lines[t]=[]; H.ref=""; H.notes=""; H.party=P?H.party:"";
+    await reload(); render(); toast(msg);
+  }catch(err){ toast(err.message,1); btn.disabled=false; btn.textContent="Save"; } }
 function entryItemChanged(sel){ const it=itemById(+sel.value); const f=$("#ef"); const info=$("#einfo"); if(!it){info.style.display="none";return;}
   if(f.unit_price && !f.unit_price.value) f.unit_price.value=it.sell_price||"";
   if(f.unit_cost && !f.unit_cost.value) f.unit_cost.value=it.unit_cost||"";
@@ -284,14 +362,13 @@ async function saveEntry(e){ e.preventDefault(); const f=e.target, t=S.entryType
   const q=num(g("qty")); if(!q || (t!=="adjustment"&&q<=0)) return toast("Enter a valid quantity",1);
   const loc=+g("location_id"); const rec={tx_date:g("tx_date"),type:t,item_id:it.id,location_id:loc,qty:q,notes:g("notes")||null,ref:g("ref")||null,party:g("party")||null};
   if(t==="transfer"){ rec.to_location_id=+g("to_location_id"); if(rec.to_location_id===loc) return toast("From and To must be different",1); }
-  if(t==="sale"){ rec.unit_price=num(g("unit_price")); rec.discount=num(g("discount")); rec.unit_cost=num(it.unit_cost); }
   if(t==="purchase"){ rec.unit_cost=num(g("unit_cost")); }
   if(t==="adjustment") rec.reason=g("reason");
   const rows=[rec];
   if(t==="production"){ const bom=S.d.bom.filter(b=>b.finished_item_id===it.id); if(!bom.length) return toast("This item has no Bill of Materials",1);
     rec.batch_id=uuid(); bom.forEach(b=>rows.push({tx_date:rec.tx_date,type:"consume",item_id:b.material_item_id,location_id:loc,qty:num(b.qty_per_unit)*q,batch_id:rec.batch_id,ref:rec.ref,notes:"For "+it.sku})); }
   // stock warning (doesn't block — real life sometimes logs late)
-  const short=[]; if(["sale","transfer"].includes(t) && (it.loc[loc]||0)<q) short.push(`${it.name}: only ${fmtN(it.loc[loc]||0)} at ${locName(loc)}`);
+  const short=[]; if(t==="transfer" && (it.loc[loc]||0)<q) short.push(`${it.name}: only ${fmtN(it.loc[loc]||0)} at ${locName(loc)}`);
   if(t==="adjustment" && (it.loc[loc]||0)+q<0) short.push(`${it.name}: only ${fmtN(it.loc[loc]||0)} at ${locName(loc)}`);
   rows.filter(r=>r.type==="consume").forEach(r=>{ const m=itemById(r.item_id); if((m.loc[loc]||0)<r.qty) short.push(`${m.name}: need ${fmtN(r.qty)}, have ${fmtN(m.loc[loc]||0)}`); });
   if(short.length && !(await ask("Stock will go below zero:\n\n"+short.join("\n")+"\n\nSave anyway?","Save anyway"))) return;
@@ -301,27 +378,28 @@ async function saveEntry(e){ e.preventDefault(); const f=e.target, t=S.entryType
     await reload(); toast(TYPES[t]+" saved"); const keepDate=rec.tx_date; render(); const nf=$("#ef"); if(nf) nf.tx_date.value=keepDate;
   }catch(err){ toast(err.message,1); btn.disabled=false; } }
 function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
-  const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : t.type==="purchase" ? fmtM2(q*num(t.unit_cost)) : "";
+  const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : (t.type==="purchase"||t.type==="bom") ? (num(t.unit_cost)?fmtM2(q*num(t.unit_cost)):"") : "";
   const where = t.type==="transfer" ? `${esc(locName(t.location_id))} → ${esc(locName(t.to_location_id))}` : esc(locName(t.location_id));
-  const sign = ["sale","consume"].includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(t.type==="transfer"?"":"+");
+  const sign = OUT_TYPES.includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(t.type==="transfer"?"":"+");
   return `<tr><td>${fmtD(t.tx_date)}</td><td class="t-${t.type}"><b>${TYPES[t.type]}</b></td><td>${it?esc(it.name):"?"}<div class="muted">${it?esc(it.sku):""}</div></td><td>${where}</td><td class="n">${sign}${fmtN(Math.abs(q))}</td><td class="n">${amt}</td>
   <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
 function recentList(n){ const r=[...S.d.transactions].filter(t=>t.type!=="consume").sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
   return `<div class="card"><h2>Last ${n} entries</h2><div class="tw"><table><tr><th>Date</th><th>Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr>${r.map(t=>txRow(t,true)).join("")}</table></div></div>`; }
 async function delTx(id){ const t=S.d.transactions.find(x=>x.id===id); if(!t) return; const it=itemById(t.item_id);
-  if(!(await ask(`Delete this ${TYPES[t.type].toLowerCase()} of ${fmtN(t.qty)} × ${it?it.name:""} (${fmtD(t.tx_date)})?${t.batch_id?"\n\nThe materials used for this batch will be put back too.":""}\n\nThis can't be undone.`,"Delete"))) return;
-  try{ const ids = t.batch_id ? S.d.transactions.filter(x=>x.batch_id===t.batch_id).map(x=>x.id) : [id]; await DB.remove("transactions", ids); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
+  const isProd=t.type==="production"&&t.batch_id;
+  if(!(await ask(`Delete this ${TYPES[t.type].toLowerCase()} line: ${fmtN(t.qty)} × ${it?it.name:""} (${fmtD(t.tx_date)}${t.ref?", "+t.ref:""})?${isProd?"\n\nThe materials used for this batch will be put back too.":""}\n\nThis can't be undone.`,"Delete"))) return;
+  try{ const ids = isProd ? S.d.transactions.filter(x=>x.batch_id===t.batch_id).map(x=>x.id) : [id]; await DB.remove("transactions", ids); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
 
 // ---------------- items
 S.itemQ=""; S.itemF="";
 function vItems(){
   const q=S.itemQ.toLowerCase(); const list=Object.values(S.calc).filter(i=>(!q||(i.sku+" "+i.name+" "+(i.category||"")).toLowerCase().includes(q)) && (!S.itemF||(S.itemF==="inactive"?i.active===false:(i.status===S.itemF&&i.active!==false)))).sort((a,b)=>a.name.localeCompare(b.name));
   return `<div class="card"><div class="row"><input id="iq" placeholder="Search SKU, name, category" value="${esc(S.itemQ)}" style="flex:1;min-width:180px" oninput="S.itemQ=this.value;clearTimeout(window._iq);window._iq=setTimeout(()=>{render();const e=$('#iq');e.focus();e.setSelectionRange(e.value.length,e.value.length)},250)">
-    <select onchange="S.itemF=this.value;render()"><option value="">All statuses</option>${["Out of Stock","Low Stock","No Sales","In Stock"].map(s=>`<option ${S.itemF===s?"selected":""}>${s}</option>`).join("")}<option value="inactive" ${S.itemF==="inactive"?"selected":""}>Inactive</option></select>
+    <select onchange="S.itemF=this.value;render()"><option value="">All statuses</option>${["Out of Stock","Low Stock","In Stock"].map(s=>`<option ${S.itemF===s?"selected":""}>${s}</option>`).join("")}<option value="inactive" ${S.itemF==="inactive"?"selected":""}>Inactive</option></select>
     ${isAdmin()?`<button class="b" onclick="editItem()">+ Add item</button>`:""}<button class="b2" onclick="exportItems()">Export CSV</button></div>
-  <div class="tw"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th class="n">Cost</th><th class="n">Price</th><th class="n">Stock</th><th class="n">Reorder at</th><th class="n">Value</th><th>Status</th><th class="n">Sold</th><th class="n">Revenue</th><th class="n">Margin</th><th>Last sale</th></tr>
-  ${list.map(i=>`<tr ${isAdmin()?`style="cursor:pointer" onclick="editItem(${i.id})"`:""}><td>${esc(i.sku)}</td><td><b>${esc(i.name)}</b>${i.type==="Material"?' <span class="muted">(material)</span>':""}${i.active===false?' <span class="muted">(inactive)</span>':""}</td><td>${esc(i.category||"")}</td><td class="n">${fmtM2(i.unit_cost)}</td><td class="n">${i.type==="Material"?"":fmtM2(i.sell_price)}</td><td class="n"><b>${fmtN(i.stock)}</b> ${esc(i.unit||"")}</td><td class="n">${fmtN(i.reorder_level)}</td><td class="n">${fmtM(i.value)}</td><td>${pill(i.status)}</td><td class="n">${fmtN(i.sold)}</td><td class="n">${fmtM(i.revenue)}</td><td class="n">${i.revenue?(i.margin*100).toFixed(1)+"%":""}</td><td>${fmtD(i.last_sale)}</td></tr>`).join("")||`<tr><td colspan="13" class="muted">No items.</td></tr>`}
-  </table></div><p class="muted">${list.length} items${isAdmin()?" · click a row to edit":""} · all-time sales figures</p></div>`;
+  <div class="tw"><table><tr><th>SKU</th><th>Item</th><th>Category</th><th class="n">Cost</th><th class="n">Stock</th><th class="n">Reorder at</th><th class="n">Value</th><th>Status</th><th class="n">Purchased</th><th class="n">Issued (BOM)</th><th>Last purchase</th><th>Last issue</th></tr>
+  ${list.map(i=>`<tr ${isAdmin()?`style="cursor:pointer" onclick="editItem(${i.id})"`:""}><td>${esc(i.sku)}</td><td><b>${esc(i.name)}</b>${i.type==="Material"?' <span class="muted">(material)</span>':""}${i.active===false?' <span class="muted">(inactive)</span>':""}</td><td>${esc(i.category||"")}</td><td class="n">${fmtM2(i.unit_cost)}</td><td class="n"><b>${fmtN(i.stock)}</b> ${esc(i.unit||"")}</td><td class="n">${fmtN(i.reorder_level)}</td><td class="n">${fmtM(i.value)}</td><td>${pill(i.status)}</td><td class="n">${fmtN(i.purchased)}</td><td class="n">${fmtN(i.issued)}</td><td>${fmtD(i.last_in)}</td><td>${fmtD(i.last_out)}</td></tr>`).join("")||`<tr><td colspan="12" class="muted">No items.</td></tr>`}
+  </table></div><p class="muted">${list.length} items${isAdmin()?" · click a row to edit":""} · purchased / issued are all-time</p></div>`;
 }
 function ask(msg, okLabel, input){ return new Promise(res=>{ const isIn=input!==undefined;
   const m=modal(`<p style="white-space:pre-wrap;margin-top:0">${esc(msg)}</p>${isIn?`<input id="askin" style="width:100%" value="${esc(input)}">`:""}<div class="row" style="margin-top:14px"><button class="b" id="aok">${esc(okLabel||"OK")}</button><button class="b2" id="acn">Cancel</button></div>`);
@@ -338,13 +416,12 @@ function editItem(id){ const i=id?S.d.items.find(x=>x.id===id):{type:"Product",u
     <label>Unit<input name="unit" value="${esc(i.unit||"Pcs")}"></label>
     <label>Preferred vendor<select name="vendor_id"><option value=""></option>${S.d.vendors.map(v=>`<option value="${v.id}" ${v.id===i.vendor_id?"selected":""}>${esc(v.name)}</option>`).join("")}</select></label>
     <label>Unit cost (${CUR})<input type="number" step="any" min="0" name="unit_cost" value="${i.unit_cost??""}"></label>
-    <label>Selling price (${CUR})<input type="number" step="any" min="0" name="sell_price" value="${i.sell_price??""}"></label>
     <label>Reorder level<input type="number" step="any" min="0" name="reorder_level" value="${i.reorder_level??""}"></label>
     <label>Reorder qty<input type="number" step="any" min="0" name="reorder_qty" value="${i.reorder_qty??""}"></label>
     <label>Active<select name="active"><option value="1" ${i.active!==false?"selected":""}>Yes</option><option value="" ${i.active===false?"selected":""}>No (hide from entry lists)</option></select></label>
     ${c?`<div class="wide hint" style="grid-column:1/-1">Stock: ${S.d.locations.map(l=>`${esc(l.name)} <b>${fmtN(c.loc[l.id]||0)}</b>`).join(" · ")} — total <b>${fmtN(c.stock)}</b></div>`:""}
     <div style="grid-column:1/-1" class="row"><button class="b" type="submit">Save</button><button class="b2" type="button" onclick="this.closest('.modal').remove()">Cancel</button>${id?`<span style="flex:1"></span><button class="x" type="button" onclick="delItem(${id})">Delete item</button>`:""}</div></form>`);
-  $("#itf",m).onsubmit=async e=>{ e.preventDefault(); const f=e.target; const rec={sku:f.sku.value.trim(),name:f.name.value.trim(),category:f.category.value.trim()||null,type:f.type.value,unit:f.unit.value.trim()||"Pcs",vendor_id:f.vendor_id.value?+f.vendor_id.value:null,unit_cost:num(f.unit_cost.value),sell_price:num(f.sell_price.value),reorder_level:num(f.reorder_level.value),reorder_qty:num(f.reorder_qty.value),active:!!f.active.value};
+  $("#itf",m).onsubmit=async e=>{ e.preventDefault(); const f=e.target; const rec={sku:f.sku.value.trim(),name:f.name.value.trim(),category:f.category.value.trim()||null,type:f.type.value,unit:f.unit.value.trim()||"Pcs",vendor_id:f.vendor_id.value?+f.vendor_id.value:null,unit_cost:num(f.unit_cost.value),reorder_level:num(f.reorder_level.value),reorder_qty:num(f.reorder_qty.value),active:!!f.active.value};
     try{ if(id) await DB.update("items",id,rec); else await DB.insert("items",rec); m.remove(); await reload(); render(); toast("Item saved"); }catch(err){ toast(err.message,1); } };
 }
 async function delItem(id){ if(!(await ask("Delete this item permanently? (Only possible if it has no transactions.)","Delete"))) return; try{ await DB.remove("items",id); document.querySelector(".modal")?.remove(); await reload(); render(); toast("Item deleted"); }catch(e){ toast(e.message,1); } }
@@ -391,7 +468,7 @@ function vSetup(){
     ${fin.map(fid=>{ const f=itemById(fid); return `<div class="hint"><b>${f?esc(f.name):"?"}</b> — ${S.d.bom.filter(b=>b.finished_item_id===fid).map(b=>{const m=itemById(b.material_item_id);return `${fmtN(b.qty_per_unit)} × ${m?esc(m.name):"?"} <button class="x" onclick="delRow('bom',${b.id})">✕</button>`;}).join(" · ")}</div>`; }).join("")||'<p class="muted">No BOM yet.</p>'}
     <form class="row" onsubmit="addBom(event)"><select name="f" required><option value="">Finished item…</option>${itemOptions(null,i=>i.type!=="Material")}</select>
       <select name="m" required><option value="">Uses material/item…</option>${itemOptions()}</select><input name="q" type="number" step="any" min="0.001" placeholder="Qty per unit" required style="width:120px"><button class="b">Add line</button></form></div>
-  <div class="card"><h2>Import items from CSV</h2><p class="muted">Columns (header row required): <code>sku,name,category,type,unit,unit_cost,sell_price,reorder_level,reorder_qty</code>. Existing SKUs are updated; new ones are added.</p>
+  <div class="card"><h2>Import items from CSV</h2><p class="muted">Columns (header row required): <code>sku,name,category,type,unit,unit_cost,reorder_level,reorder_qty</code>. Existing SKUs are updated; new ones are added.</p>
     <div class="row"><input type="file" id="csvf" accept=".csv,text/csv"><button class="b" onclick="importItems()">Import</button><button class="b2" onclick="templateCsv()">Download template</button></div>
     <div class="row"><b>Opening stock:</b> <span class="muted">to load your current stock, add an <code>opening_qty</code> column and choose the location:</span> <select id="csvloc">${locOptions(null)}</select></div></div>
   ${IS_GAS||IS_API?`<div class="card"><h2>Google Sheet</h2><p class="muted">All entries are saved in your Google Sheet tabs (Items, Transactions…). Refresh the <b>Stock Report</b> tab to see current stock by location inside the Sheet.</p><button class="b" onclick="sheetReport(this)">Update Stock Report tab</button></div>`:""}
@@ -414,19 +491,19 @@ function editVendor(id){ const v=id?S.d.vendors.find(x=>x.id===id):{}; const m=m
 // ---------------- CSV
 function csv(rows){ return rows.map(r=>r.map(v=>{ v=v==null?"":String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }).join(",")).join("\n"); }
 function download(name, text){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["﻿"+text],{type:"text/csv"})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); }
-function exportItems(){ const rows=[["sku","name","category","type","unit","vendor","unit_cost","sell_price","reorder_level","reorder_qty","stock","stock_value","status","sold","revenue","profit","last_sale"]];
-  Object.values(S.calc).forEach(i=>rows.push([i.sku,i.name,i.category,i.type,i.unit,vendName(i.vendor_id),i.unit_cost,i.sell_price,i.reorder_level,i.reorder_qty,i.stock,i.value.toFixed(2),i.status,i.sold,i.revenue.toFixed(2),i.profit.toFixed(2),i.last_sale||""]));
+function exportItems(){ const rows=[["sku","name","category","type","unit","vendor","unit_cost","reorder_level","reorder_qty","stock","stock_value","status","purchased","issued_bom","last_purchase","last_issue"]];
+  Object.values(S.calc).forEach(i=>rows.push([i.sku,i.name,i.category,i.type,i.unit,vendName(i.vendor_id),i.unit_cost,i.reorder_level,i.reorder_qty,i.stock,i.value.toFixed(2),i.status,i.purchased,i.issued,i.last_in||"",i.last_out||""]));
   download(`items-${today()}.csv`, csv(rows)); }
 function exportTx(){ const rows=[["date","type","sku","item","location","to_location","qty","unit_price","discount","unit_cost","party","ref","reason","notes","entered_by"]];
   [...S.d.transactions].sort((a,b)=>a.tx_date.localeCompare(b.tx_date)||a.id-b.id).forEach(t=>{ const it=itemById(t.item_id)||{}; rows.push([t.tx_date,t.type,it.sku,it.name,locName(t.location_id),t.to_location_id?locName(t.to_location_id):"",t.qty,t.unit_price,t.discount,t.unit_cost,t.party,t.ref,t.reason,t.notes,t.created_by]); });
   download(`transactions-${today()}.csv`, csv(rows)); }
 function exportStockLoc(){ const rows=[["sku","item",...S.d.locations.map(l=>l.name),"total"]]; activeItems().forEach(i=>rows.push([i.sku,i.name,...S.d.locations.map(l=>i.loc[l.id]||0),i.stock])); download(`stock-by-location-${today()}.csv`, csv(rows)); }
 async function sheetReport(btn){ btn.disabled=true;
-  const rows=[["SKU","Item","Category","Status",...S.d.locations.map(l=>l.name),"Total stock","Unit cost","Stock value","Reorder level","Sold (all time)","Revenue (all time)"]];
-  activeItems().forEach(i=>rows.push([i.sku,i.name,i.category||"",i.status,...S.d.locations.map(l=>i.loc[l.id]||0),i.stock,num(i.unit_cost),Math.round(i.value*100)/100,num(i.reorder_level),i.sold,Math.round(i.revenue*100)/100]));
+  const rows=[["SKU","Item","Category","Status",...S.d.locations.map(l=>l.name),"Total stock","Unit cost","Stock value","Reorder level","Purchased (all time)","Issued BOM (all time)"]];
+  activeItems().forEach(i=>rows.push([i.sku,i.name,i.category||"",i.status,...S.d.locations.map(l=>i.loc[l.id]||0),i.stock,num(i.unit_cost),Math.round(i.value*100)/100,num(i.reorder_level),i.purchased,i.issued]));
   rows.push([]); rows.push(["Updated "+new Date().toLocaleString("en-IN")+" by "+(S.user||"")]);
   try{ if(IS_API) await apiCall({op:"report",rows}); else await gas({op:"report",rows}); toast("Stock Report tab updated"); }catch(e){ toast(e.message,1); } btn.disabled=false; }
-function templateCsv(){ download("items-template.csv", csv([["sku","name","category","type","unit","unit_cost","sell_price","reorder_level","reorder_qty","opening_qty"],["CH-001","Classic Salted Chips 52g","Chips","Product","Pcs","16","20","40","120","100"]])); }
+function templateCsv(){ download("items-template.csv", csv([["sku","name","category","type","unit","unit_cost","reorder_level","reorder_qty","opening_qty"],["CW-001","4 mm DC Cable (Red) Nova","Cables & Wires","Product","Mtrs","45","90","300","271"]])); }
 function parseCsv(text){ const rows=[]; let row=[],f="",q=false; text=text.replace(/^﻿/,"");
   for(let i=0;i<text.length;i++){ const c=text[i]; if(q){ if(c==='"'){ if(text[i+1]==='"'){f+='"';i++;} else q=false; } else f+=c; }
     else if(c==='"') q=true; else if(c===","){row.push(f);f="";} else if(c==="\n"||c==="\r"){ if(c==="\r"&&text[i+1]==="\n") i++; row.push(f); rows.push(row); row=[]; f=""; } else f+=c; }
@@ -490,7 +567,8 @@ async function login(e){ e.preventDefault(); const f=e.target; const b=f.querySe
   const {data,error}=await sb.auth.signInWithPassword({email:f.email.value.trim(),password:f.pw.value}); b.disabled=false;
   if(error) return toast(error.message==="Invalid login credentials"?"Wrong email or password":error.message,1);
   S.user=data.user.email; try{ await reload(); render(); }catch(err){ toast(err.message,1); } }
-async function logout(){ if(IS_API){ const a=getAuth(); setAuth(null); showPinLogin(); try{ await apiPost({op:"logout",token:a&&a.token}); }catch(_){} return; } await sb.auth.signOut(); location.reload(); }
+function resetSession(){ S.hdr={}; S.lines={}; S.entryType="bom"; S.tab="dash"; S.h={type:"",q:"",from:"",to:"",loc:""}; }
+async function logout(){ resetSession(); if(IS_API){ const a=getAuth(); setAuth(null); showPinLogin(); try{ await apiPost({op:"logout",token:a&&a.token}); }catch(_){} return; } await sb.auth.signOut(); location.reload(); }
 async function resetDemo(){ if(await ask("Reset demo data back to the sample?","Reset")){ Local.reset(); location.reload(); } }
 
 // ---------------- demo seed
@@ -516,7 +594,7 @@ function seedDemo(){
       d.bom.forEach(x=>{ T({tx_date:ds(m,8),type:"consume",item_id:x.material_item_id,location_id:1,qty:q*x.qty_per_unit,batch_id:b,notes:"For CB-001"}); A(1,x.material_item_id,-q*x.qty_per_unit); }); A(1,sk("CB-001").id,q); }
     for(const s of [2,3]) for(const it of d.items){ if(it.type!=="Product") continue; const tgt=it.sku==="CB-001"?12:50; const q=Math.min(tgt-S_(s,it.id),S_(1,it.id)); if(q>=6){ T({tx_date:ds(m,ri(7,9)),type:"transfer",item_id:it.id,location_id:1,to_location_id:s,qty:q,notes:"Replenishment"}); A(1,it.id,-q); A(s,it.id,q);} }
     for(const s of [2,3]){ const n=ri(9,13); for(let k=0;k<n;k++){ const it=pick(d.items.filter(i=>i.type==="Product")); const q=Math.min(it.sku==="CB-001"?ri(2,5):ri(4,18),S_(s,it.id)); if(q<=0) continue; A(s,it.id,-q);
-      T({tx_date:ds(m,ri(10,28)),type:"sale",item_id:it.id,location_id:s,qty:q,unit_price:it.sell_price,unit_cost:it.unit_cost,discount:pick([0,0,0,5,10]),party:pick(["Walk-in","Walk-in","Corporate - ABC Ltd","Cafe XYZ"]),ref:"INV-"+(inv++)}); } } }
+      T({tx_date:ds(m,ri(10,28)),type:"bom",item_id:it.id,location_id:s,qty:q,unit_cost:it.unit_cost,party:pick(["Site - Sharma Residence","Site - ABC Industries","Site - Green Valley School"]),ref:"BOM-"+(inv++)}); } } }
   return d;
 }
 boot();
