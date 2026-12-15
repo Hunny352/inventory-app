@@ -20,7 +20,31 @@ header button{background:transparent;border:1px solid rgba(255,255,255,.5);color
 nav{background:#fff;border-bottom:1px solid var(--line);display:flex;overflow-x:auto;position:sticky;top:46px;z-index:19}
 nav button{border:0;background:none;padding:12px 14px;font-size:14px;color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap}
 nav button.on{color:var(--navy);border-bottom-color:var(--navy);font-weight:600}
-main{max-width:1150px;margin:0 auto;padding:16px}
+main{max-width:1150px;margin:0 auto;padding:16px;flex:1;min-width:0}
+.layout{display:flex;align-items:flex-start}
+aside.side{width:232px;flex:0 0 232px;background:#fff;border-right:1px solid var(--line);position:sticky;top:46px;height:calc(100vh - 46px);overflow-y:auto;padding:10px 0 20px}
+.side button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:none;padding:11px 18px;font-size:14.5px;color:#2d3748;cursor:pointer;font-family:inherit}
+.side button:hover{background:#f7fafc}
+.side button.on{background:#ebf4ff;color:var(--navy);font-weight:600;box-shadow:inset 3px 0 0 var(--navy)}
+.side .ic{width:20px;text-align:center;opacity:.8}
+.side .caret{margin-left:auto;font-size:11px;color:#a0aec0;transition:transform .15s}
+.side .caret.open{transform:rotate(90deg)}
+.side .sub{padding:2px 0 6px}
+.side .sub button{padding:8px 18px 8px 48px;font-size:13.5px;color:#4a5568}
+.side .sub button.on{background:#ebf4ff;color:var(--navy);font-weight:600;box-shadow:inset 3px 0 0 var(--navy)}
+.side .grp{padding:8px 18px 2px 48px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#a0aec0}
+.menubtn{display:none}
+.navback{display:none}
+@media (max-width:900px){
+  .menubtn{display:inline-block}
+  aside.side{display:none}
+  aside.side.open{display:block;position:fixed;left:0;top:0;bottom:0;height:100vh;z-index:55;box-shadow:4px 0 18px rgba(0,0,0,.18);width:270px}
+  .navback.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:54}
+  .side .sidehead{display:flex}
+}
+.side .sidehead{display:none;align-items:center;justify-content:space-between;padding:6px 10px 10px 18px;border-bottom:1px solid var(--line);margin-bottom:6px;font-weight:600;color:var(--navy)}
+.side .sidehead button{width:auto;padding:6px 10px;font-size:18px}
+@media (max-width:900px){ .side .sidehead{display:flex} }
 .banner{background:#fff8dc;border:1px solid #f0d98c;padding:8px 12px;border-radius:8px;margin-bottom:12px;font-size:13px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
 .card h2{font-size:15px;margin:0 0 10px;color:var(--navy)}
@@ -253,10 +277,21 @@ function locOptions(sel, blank){ return (blank?`<option value="">${blank}</optio
 // ---------------- shell
 const TABS_ALL=[["dash","Dashboard"],["entry","+ New Entry"],["items","Items"],["locs","Stock by Location"],["hist","History"],["setup","Setup"]];
 const visibleTabs = () => TABS_ALL.filter(([k])=>k!=="setup"||isAdmin());
+const NAV_IC={dash:"▦",entry:"＋",items:"☰",locs:"⌂",hist:"↺",setup:"⚙"};
+const ENTRY_GROUPS=[["Sales / site",["bom","dc","sret"]],["Buying",["po","purchase","pret"]],["Stock",["cut","transfer","adjustment","production"]]];
+function sideNav(){ const open = S.navEntry!==false; const allowed=new Set(entryTabs());
+  const item=(k,l)=>`<button class="${S.tab===k?"on":""}" onclick="navGo('${k}')"><span class="ic">${NAV_IC[k]||""}</span>${l}</button>`;
+  return `<div class="navback ${S.navOpen?"open":""}" onclick="S.navOpen=false;render()"></div>
+  <aside class="side ${S.navOpen?"open":""}"><div class="sidehead"><span>Menu</span><button onclick="S.navOpen=false;render()" aria-label="Close menu">✕</button></div>
+  ${visibleTabs().map(([k,l])=> k!=="entry" ? item(k,l) :
+    `<button class="${S.tab==="entry"&&!open?"on":""}" onclick="S.navEntry=${open?"false":"true"};render()" aria-expanded="${open}"><span class="ic">${NAV_IC.entry}</span>New Entry<span class="caret ${open?"open":""}">▶</span></button>
+     ${open?`<div class="sub">${ENTRY_GROUPS.map(([g,ks])=>{ const list=ks.filter(k=>allowed.has(k)); return list.length?`<div class="grp">${g}</div>`+list.map(k=>`<button class="${S.tab==="entry"&&S.entryType===k?"on":""}" onclick="goEntry('${k}')">${TYPES[k]}</button>`).join(""):""; }).join("")}</div>`:""}`).join("")}
+  </aside>`; }
+function navGo(k){ S.navOpen=false; go(k); }
+function goEntry(k){ S.navOpen=false; S.navEntry=true; S.tab="entry"; S.entryType=k; S.lastDoc=null; S.review=null; render(); window.scrollTo(0,0); refreshNow(); }
 function shell(inner){
-  return `<header><h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}${MODE==="gsheet-api"&&S.role?` · ${roleLabel(S.role)}`:""}</span>`:""}${IS_API||IS_GAS||LIVE?`<button onclick="refreshNow(true)" title="Load the latest entries">⟳ Refresh</button>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
-  <nav>${visibleTabs().map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="go('${k}')">${l}</button>`).join("")}</nav>
-  <main>${MODE!=="demo"?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> (Supabase) or use the Google Sheet version to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main>`;
+  return `<header>${S.user||MODE==="demo"?`<button class="menubtn" onclick="S.navOpen=true;render()" aria-label="Open menu">☰ Menu</button>`:""}<h1>${esc(CFG.BUSINESS_NAME||"Inventory")} · Inventory</h1>${S.user?`<span class="who">${esc(S.user)}${MODE==="gsheet-api"&&S.role?` · ${roleLabel(S.role)}`:""}</span>`:""}${IS_API||IS_GAS||LIVE?`<button onclick="refreshNow(true)" title="Load the latest entries">⟳ Refresh</button>`:""}${LIVE||IS_API?`<button onclick="logout()">Sign out</button>`:""}</header>
+  <div class="layout">${sideNav()}<main>${MODE!=="demo"?"":`<div class="banner"><b>Demo mode</b> — sample data, saved only in this browser. Add your Supabase details in <code>config.js</code> (Supabase) or use the Google Sheet version to share live data with your team. <button class="lnk" onclick="resetDemo()">Reset demo data</button></div>`}${inner}</main></div>`;
 }
 function go(tab){ if(tab==="setup"&&!isAdmin()) tab="dash"; S.tab=tab; render(); window.scrollTo(0,0); refreshNow(); }
 // Keep stock current: other users / devices add entries too. Reload quietly on tab change, when the app comes back to the screen, and every minute.
@@ -332,7 +367,7 @@ function vDash(){
 
 // ---------------- new entry
 const ENTRY_TABS=["dc","bom","po","purchase","sret","pret","cut","transfer","adjustment","production"];
-const segBar = t => `<div class="seg">${entryTabs().map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';S.lastDoc=null;S.review=null;render();refreshNow()">${TYPES[k]}</button>`).join("")}</div>`;
+const segBar = t => "";   // entry types are listed under "New Entry" in the side menu
 function vEntry(){
   const t=S.entryType;
   if(!S.d.locations.length || !S.d.items.length) return `<div class="card"><h2>New entry</h2><p>First add at least one <b>location</b> and one <b>item</b> in <button class="lnk" onclick="go('setup')">Setup</button> / <button class="lnk" onclick="go('items')">Items</button>.</p></div>`;
