@@ -47,7 +47,7 @@ form.addnew{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end} form.a
 .review .kv span{display:block;font-size:11.5px;color:#718096} .review h3{font-size:14px;margin:16px 0 6px}
 ul.pendlist{margin:4px 0 0;padding-left:20px} ul.pendlist li{margin:3px 0}
 .p-out{background:#fde2dd;color:var(--red)} .p-low{background:#fdf0cf;color:var(--amber)} .p-ok{background:#dff3e6;color:var(--green)} .p-none{background:#edf0f4;color:var(--grey)}
-.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-dc{color:#c05621} .t-bom{color:#6b46c1} .t-po{color:#2b6cb0} .t-sret{color:#2f855a} .t-pret{color:#c53030} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
+.t-purchase{color:var(--green)} .t-sale{color:var(--navy2)} .t-dc{color:#c05621} .t-bom{color:#6b46c1} .t-po{color:#2b6cb0} .t-sret{color:#2f855a} .t-pret{color:#c53030} .t-cut{color:#975a16} .t-adjustment{color:var(--amber)} .t-transfer{color:#6b46c1} .t-production{color:#2b6cb0} .t-consume{color:var(--grey)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 input,select,textarea{font:inherit;padding:8px 10px;border:1px solid #cbd2dc;border-radius:7px;background:#fff;min-width:0}
 input:focus,select:focus,textarea:focus{outline:2px solid #90cdf4;border-color:#90cdf4}
@@ -113,7 +113,8 @@ table.lines td.del{text-align:right;width:1%;white-space:nowrap}
   table.stack.tx td{grid-column:1/-1;text-align:left}
   table.stack.tx td[data-l]::before{content:attr(data-l)": ";color:var(--muted);font-size:12px}
   table.stack.tx td.n{text-align:left}
-  .review table.stack.lines td,table.stack.inner td{grid-column:1/-1;text-align:left}
+  .review table.stack.lines td,table.stack.inner td,table.stack.cuttbl td{grid-column:1/-1;text-align:left}
+  table.stack.cuttbl td[data-l]:not([data-l=Piece])::before{content:attr(data-l)": ";color:var(--muted);font-size:12px}
   .review table.stack.lines td[data-l]::before,table.stack.inner td[data-l]::before,table.stack.bomlist td[data-l=Stock]::before{content:attr(data-l)": ";color:var(--muted);font-size:12px}
   table.stack.inner tr{grid-template-columns:1fr}
   table.stack.bomlist td.act{grid-column:1/-1;text-align:left} table.stack.bomlist td.act button{margin:4px 6px 0 0}
@@ -136,7 +137,7 @@ const IS_API = !IS_GAS && !!CFG.GSHEET_API_URL && !/[?&]demo\b/.test(location.se
 const LIVE = !IS_GAS && !IS_API && !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);  // Supabase mode
 const MODE = IS_GAS ? "gsheet" : IS_API ? "gsheet-api" : LIVE ? "supabase" : "demo";
 const TABLES = ["locations","vendors","items","bom","transactions"];
-const TYPES = {dc:"Delivery Challan",bom:"BOM Requisition",po:"Purchase Order",purchase:"Purchase",sret:"Sales Return",pret:"Purchase Return",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
+const TYPES = {dc:"Delivery Challan",bom:"BOM Requisition",po:"Purchase Order",purchase:"Purchase",sret:"Sales Return",pret:"Purchase Return",cut:"Cutting",sale:"Sale",adjustment:"Adjustment",transfer:"Transfer",production:"Production",consume:"Used in production"};
 const OUT_TYPES = ["dc","pret","sale","consume"];   // bom = requisition only, no stock effect
 const REASONS = ["Damaged","Expired","Lost / Theft","Stock count correction","Sample / Free","Customer return"];
 
@@ -234,6 +235,7 @@ function compute(){
       case "adjustment": add(it,t.location_id,q); it.adjusted+=q; break;
       case "transfer": add(it,t.location_id,-q); add(it,t.to_location_id,q); break;
       case "production": add(it,t.location_id,q); it.produced+=q; break;
+      case "cut": add(it,t.location_id,q); if(q<0) it.cutUsed=(it.cutUsed||0)-q; else it.cutMade=(it.cutMade||0)+q; break;   // − full piece used, + cut pieces made
       case "consume": add(it,t.location_id,-q); it.used+=q; break;
     } }
   for(const it of Object.values(by)){ it.value=it.stock*num(it.unit_cost);
@@ -270,6 +272,8 @@ function refreshNow(manual){
 document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") refreshNow(); });
 window.addEventListener("focus",()=>refreshNow());
 setInterval(()=>{ if(document.visibilityState==="visible") refreshNow(); },60000);
+// Save/Add buttons: keep focus where it is on press, so the page doesn't jump (and swallow the click) when an input loses focus
+document.addEventListener("mousedown",e=>{ if(e.target.closest && e.target.closest(".savebar button,.addbtn")) e.preventDefault(); },true);
 document.addEventListener("focusout",()=>setTimeout(()=>{ if(S._stale && !typing()){ S._stale=false; render(); } },300));
 function render(){ const v={dash:vDash,entry:vEntry,items:vItems,locs:vLocs,hist:vHist,setup:vSetup}[S.tab]; $("#app").innerHTML=shell(v()); after[S.tab]&&after[S.tab](); }
 const after={};
@@ -327,12 +331,13 @@ function vDash(){
 }
 
 // ---------------- new entry
-const ENTRY_TABS=["dc","bom","po","purchase","sret","pret","transfer","adjustment","production"];
+const ENTRY_TABS=["dc","bom","po","purchase","sret","pret","cut","transfer","adjustment","production"];
 const segBar = t => `<div class="seg">${entryTabs().map(k=>`<button class="${k===t?"on":""}" onclick="S.entryType='${k}';S.lastDoc=null;S.review=null;render();refreshNow()">${TYPES[k]}</button>`).join("")}</div>`;
 function vEntry(){
   const t=S.entryType;
   if(!S.d.locations.length || !S.d.items.length) return `<div class="card"><h2>New entry</h2><p>First add at least one <b>location</b> and one <b>item</b> in <button class="lnk" onclick="go('setup')">Setup</button> / <button class="lnk" onclick="go('items')">Items</button>.</p></div>`;
-  if(t==="dc" && !canDC()){ S.entryType="bom"; return vEntry(); }
+  if((t==="dc"||t==="cut") && !canDC()){ S.entryType="bom"; return vEntry(); }
+  if(t==="cut") return vCut();
   if(MULTI[t]) return vMulti(t);
   const f=[]; const L=(lab,html,wide)=>f.push(`<label class="${wide?"wide":""}">${lab}${html}</label>`);
   const finished = new Set(S.d.bom.map(b=>b.finished_item_id));
@@ -354,7 +359,7 @@ function vEntry(){
   </div>${recentList(8)}`;
 }
 // ---------------- auto document numbers (server assigns in Google Sheet mode; same rule here for preview/demo)
-const DOC_PREFIX={dc:"DC-",bom:"BOM-",po:"PO-",sret:"SR-",pret:"PR-"};
+const DOC_PREFIX={dc:"DC-",bom:"BOM-",po:"PO-",cut:"CUT-",sret:"SR-",pret:"PR-"};
 function nextDocRef(type, txs){ const p=DOC_PREFIX[type]; if(!p) return ""; const re=new RegExp("^"+p+"(\\d+)$","i"); let mx=0;
   (txs||S.d.transactions).forEach(x=>{ const m=x.type===type&&String(x.ref||"").trim().match(re); if(m) mx=Math.max(mx,+m[1]); }); return p+String(mx+1).padStart(4,"0"); }
 function assignDocNumbers(rows, txs){ const given={}; rows.forEach(r=>{ if(!DOC_PREFIX[r.type]||(r.ref&&String(r.ref).trim())) return; const k=r.type+"|"+(r.batch_id||r.id);
@@ -453,7 +458,7 @@ function vMulti(t){
 const tag = (s,c) => `<span class="tg ${c||""}">${esc(s)}</span>`;
 const canDC = () => MODE!=="gsheet-api" || S.role==="admin" || S.role==="manager";
 const roleLabel = r => ({admin:"Admin",manager:"Manager",staff:"Staff"})[r]||"Staff";
-const entryTabs = () => ENTRY_TABS.filter(k=>k!=="dc"||canDC());
+const entryTabs = () => ENTRY_TABS.filter(k=>(k!=="dc"&&k!=="cut")||canDC());
 function lineName(x){ const it=itemById(x.item_id); return it ? it.name : (x.item_name||"?"); }
 // ---------- BOM requisitions: status, what is pending, can a DC be made
 function bomDocs(){
@@ -588,6 +593,89 @@ async function mSave(t){ const H=mHdr(t), C=MULTI[t], M=DOC_META[t], P=t==="purc
     await reload(); render(); toast(msg); window.scrollTo(0,0);
   }catch(err){ toast(err.message,1); if(btn){ btn.disabled=false; btn.textContent=label; } } }
 
+// ---------------- Cutting: one bar → pieces of any length (site-wise). Pieces become their own items automatically.
+const fmtL = v => String(Math.round(num(v)*1000)/1000);
+function parseLen(it){ if(!it) return 0; const m=String(it.name).match(/(\d+(?:\.\d+)?)\s*(?:feet|foot|ft)\b/i); return m?num(m[1]):0; }
+function cutBase(it){ // base name/SKU without the length part, so cut pieces of cut pieces stay in one family
+  let name=String(it.name).replace(/\s+—\s+Cut\s+[\d.]+\s*ft$/i,"").replace(/\s*\(\s*\d+(?:\.\d+)?\s*(?:feet|foot|ft)\s*\)/i,"").replace(/\s+\d+(?:\.\d+)?\s*(?:feet|foot|ft)\b/i,"").trim();
+  const sku=String(it.sku).replace(/-C[\d.]+$/i,""); return {name,sku}; }
+function cutItemFor(src,len){ const b=cutBase(src); const sku=`${b.sku}-C${fmtL(len)}`;
+  const ex=S.d.items.find(i=>String(i.sku).toLowerCase()===sku.toLowerCase()); return {sku,name:`${b.name} — Cut ${fmtL(len)} ft`,ex}; }
+function cutState(){ return S.cut||(S.cut={tx_date:today(),location_id:(S.d.locations[0]||{}).id,src:null,bars:1,len:0,pieces:[],keep:null,party:"",notes:""}); }
+function cutCalc(){ const C=cutState(), src=itemById(C.src), L=num(C.len), bars=Math.max(0,num(C.bars));
+  const used=C.pieces.reduce((s,p)=>s+num(p.len)*num(p.cnt),0); const left=Math.round((L-used)*1000)/1000;
+  const keep = C.keep==null ? left>=1 : C.keep;
+  return {C,src,L,bars,used,left,keep}; }
+function vCut(){ const {C,src,L,bars,used,left,keep}=cutCalc(); if(!S.d.locations.some(l=>l.id==C.location_id)) C.location_id=(S.d.locations[0]||{}).id;
+  const have=src?(src.loc[C.location_id]||0):0, last=S.lastDoc&&S.lastDoc.type==="cut"?S.lastDoc:null;
+  const pieces=C.pieces.map((p,k)=>{ const ci=src?cutItemFor(src,p.len):null;
+    return `<tr><td data-l="Piece"><b>${fmtL(p.len)} ft</b><div class="muted">${ci?esc(ci.sku)+(ci.ex?` · in stock: ${fmtN((itemById(ci.ex.id)||{loc:{}}).loc[C.location_id]||0)}`:" · "+tag("new item — created on save","b")):""}</div></td>
+      <td data-l="From each bar" class="n">${fmtN(p.cnt)}</td><td data-l="Total pieces" class="n"><b>${fmtN(p.cnt*bars)}</b></td><td data-l="Length used" class="n">${fmtL(p.len*p.cnt)} ft</td>
+      <td class="del"><button class="x" onclick="cutDel(${k})">✕ Remove</button></td></tr>`; }).join("");
+  const over=used>L+1e-9;
+  return `${last?`<div class="card" style="border-color:#9ae6b4;background:#f0fff4"><b>✓ Cutting ${esc(last.ref||"")} saved</b> — ${esc(last.msg||"")}</div>`:""}
+  <div class="card"><h2>Cutting</h2><p class="muted" style="margin-top:-4px">Cut full-length material (pipe, leg, rafter, channel…) into the lengths a site needs. The full piece goes out of stock, the cut pieces come into stock as their own items.</p>${segBar("cut")}
+    <form class="form" id="ch" onsubmit="event.preventDefault()" onchange="cutHdr(event)">
+      <label>Warehouse<select name="location_id">${locOptions(C.location_id)}</select></label>
+      <label>Date<input type="date" name="tx_date" value="${esc(C.tx_date)}"></label>
+      <label class="wide">Material to cut *<input name="src" list="citems" value="${src?esc(itemLabel(src)):""}" placeholder="Type item name or SKU, e.g. MS-007" autocomplete="off"><datalist id="citems">${activeItems().map(i=>`<option value="${esc(itemLabel(i))}">`).join("")}</datalist></label>
+      <label>Full length of one piece (ft) *<input name="len" type="number" inputmode="decimal" step="any" min="0" value="${L||""}" placeholder="e.g. 6.5"></label>
+      <label>How many pieces to cut *<input name="bars" type="number" inputmode="decimal" step="1" min="1" value="${C.bars}"></label>
+      <label>For site / client (optional)<input name="party" value="${esc(C.party)}" placeholder="e.g. Sharma Residence"></label>
+      <label>Remarks<input name="notes" value="${esc(C.notes)}"></label>
+    </form>
+    ${src?`<p class="muted" style="margin:8px 0 0">In stock at ${esc(locName(+C.location_id))}: <b style="color:${have<bars?"var(--red)":"inherit"}">${fmtN(have)} ${esc(src.unit||"")}</b>${L?` · each piece ${fmtL(L)} ft`:` · <b style="color:var(--red)">enter the full length</b>`}</p>`:""}
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <h3 style="font-size:14px;margin:0 0 6px">Cuts from <u>each</u> piece</h3>
+    <form class="addline" id="cl" onsubmit="cutAdd(event)">
+      <label class="lq">Length (ft)<input name="len" type="number" inputmode="decimal" step="any" min="0.01" required placeholder="e.g. 3.25"></label>
+      <label class="lq">How many<input name="cnt" type="number" inputmode="numeric" step="1" min="1" value="1" required></label>
+      <button class="b addbtn">+ Add cut</button>
+    </form>
+    <table class="stack lines cuttbl" style="margin-top:8px"><thead><tr><th>Piece</th><th class="n">From each</th><th class="n">Total pieces</th><th class="n">Length used</th><th></th></tr></thead><tbody>
+      ${pieces||`<tr><td colspan="5" class="muted" style="text-align:center">Add the lengths you need, e.g. 3.25 ft × 2</td></tr>`}</tbody></table>
+    ${L&&C.pieces.length?`<div class="hint" style="margin:10px 0;${over?"border-color:#feb2b2;background:#fff5f5":""}">
+      ${over?`${tag("Too long","r")} The cuts add up to ${fmtL(used)} ft but one piece is only ${fmtL(L)} ft.`:
+      `Each ${fmtL(L)} ft piece: cuts ${fmtL(used)} ft · leftover <b>${fmtL(left)} ft</b>${left>0?`
+        <div style="margin-top:8px;display:flex;gap:16px;flex-wrap:wrap"><label style="display:flex;gap:6px;align-items:center"><input type="radio" name="keep" ${keep?"checked":""} onchange="cutState().keep=true;render()"> Keep leftover in stock (${fmtN(bars)} × ${fmtL(left)} ft piece)</label>
+        <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="keep" ${!keep?"checked":""} onchange="cutState().keep=false;render()"> Scrap / waste</label></div>`:""}`}</div>`:""}
+    <div class="row savebar"><button class="b" id="csave" onclick="cutSave()" ${src&&L&&C.pieces.length&&!over&&bars>0?"":"disabled"}>Save cutting</button>${C.pieces.length||src?`<button class="b2" onclick="S.cut=null;S.lastDoc=null;render()">Clear</button>`:""}</div>
+  </div>${recentList(8)}`; }
+function cutHdr(e){ const C=cutState(), f=e.target; if(!f.name) return; S.lastDoc=null;
+  if(f.name==="src"){ const it=findItemByLabel(f.value); if(!it){ C.src=null; if(f.value.trim()) toast("Choose the material from the list",1); render(); return; }
+    C.src=it.id; C.len=parseLen(it)||C.len; C.keep=null; render(); return; }
+  if(f.name==="len"||f.name==="bars"){ C[f.name]=num(f.value); C.keep=null; render(); return; }
+  if(f.name==="location_id"){ C.location_id=+f.value; render(); return; }
+  C[f.name]=f.value; }
+function cutAdd(e){ e.preventDefault(); const f=e.target, C=cutState(); const len=Math.round(num(f.len.value)*1000)/1000, cnt=Math.round(num(f.cnt.value));
+  if(!(len>0)||!(cnt>0)) return toast("Enter length and how many",1);
+  if(C.len && len>=num(C.len)) return toast(`A cut must be shorter than the full piece (${fmtL(C.len)} ft)`,1);
+  const ex=C.pieces.find(p=>p.len===len); if(ex) ex.cnt+=cnt; else C.pieces.push({len,cnt}); C.keep=null; S.lastDoc=null; render(); const nf=$("#cl"); if(nf) nf.len.focus({preventScroll:true}); }
+function cutDel(k){ cutState().pieces.splice(k,1); cutState().keep=null; render(); }
+async function cutSave(){ const {C,src,L,bars,used,left,keep}=cutCalc(); const btn=$("#csave");
+  if(!src||!L||!C.pieces.length||!(bars>0)) return toast("Fill the material, its length and the cuts",1);
+  if(used>L+1e-9) return toast("The cuts are longer than the piece",1);
+  const loc=+C.location_id;
+  if(IS_API||IS_GAS||LIVE){ try{ await reload(); _lastLoad=Date.now(); }catch(e){} }
+  const have=itemById(src.id).loc[loc]||0;
+  if(have<bars && !(await ask(`Only ${fmtN(have)} × ${src.name} in stock at ${locName(loc)}, you are cutting ${fmtN(bars)}.\n\nSave anyway? Stock will go below zero.`,"Save anyway"))) return;
+  const outs=C.pieces.map(p=>({len:p.len,cnt:p.cnt*bars})); if(left>0&&keep) { const ex=outs.find(o=>o.len===left); if(ex) ex.cnt+=bars; else outs.push({len:left,cnt:bars}); }
+  const scrap = left>0&&!keep ? Math.round(left*bars*1000)/1000 : 0;
+  const desc=`Cut ${fmtN(bars)} × ${fmtL(L)} ft → `+C.pieces.map(p=>`${fmtN(p.cnt*bars)} × ${fmtL(p.len)} ft`).join(", ")+(left>0?(keep?`, leftover ${fmtN(bars)} × ${fmtL(left)} ft kept`:`, scrap ${fmtL(scrap)} ft`):"");
+  if(btn){ btn.disabled=true; btn.textContent="Saving…"; }
+  try{
+    const cost=num(src.unit_cost), need=outs.map(o=>({...o,ci:cutItemFor(src,o.len)})), make=need.filter(o=>!o.ci.ex);
+    if(make.length){ const saved=await DB.insert("items", make.map(o=>({sku:o.ci.sku,name:o.ci.name,category:"Cut pieces",type:src.type||"Product",unit:"Nos",vendor_id:null,unit_cost:L?Math.round(cost*o.len/L*100)/100:0,sell_price:0,reorder_level:0,reorder_qty:0,active:true})));
+      (saved||[]).forEach(r=>{ const o=make.find(x=>x.ci.sku.toLowerCase()===String(r.sku).toLowerCase()); if(o) o.ci.ex={id:r.id}; });
+      if(make.some(o=>!o.ci.ex)) { await reload(); make.forEach(o=>{ o.ci.ex=S.d.items.find(i=>String(i.sku).toLowerCase()===o.ci.sku.toLowerCase()); }); }
+      if(make.some(o=>!o.ci.ex)) throw new Error("Couldn't create the cut-piece items — refresh and try again."); }
+    const batch=uuid(), base={tx_date:C.tx_date,type:"cut",location_id:loc,party:C.party.trim()||null,ref:null,reason:"Cutting",notes:(desc+(C.notes.trim()?" · "+C.notes.trim():"")).slice(0,300),batch_id:batch};
+    const rows=[{...base,item_id:src.id,qty:-bars,unit_cost:cost}].concat(need.map(o=>({...base,item_id:o.ci.ex.id,qty:o.cnt,unit_cost:L?Math.round(cost*o.len/L*100)/100:0})));
+    const saved=await DB.insert("transactions", rows); const ref=(saved&&saved[0]&&saved[0].ref)||"";
+    S.lastDoc={type:"cut",batch,ref,msg:desc}; S.cut={...cutState(),src:null,len:0,bars:1,pieces:[],keep:null,notes:""};
+    await reload(); render(); toast(`Cutting ${ref} saved — ${desc}`); window.scrollTo(0,0);
+  }catch(err){ toast(err.message,1); if(btn){ btn.disabled=false; btn.textContent="Save cutting"; } } }
+
 // ---------------- PDF documents (jsPDF, loaded on first use)
 let _pdfLib=null;
 function loadScript(src){ return new Promise((res,rej)=>{ const s=document.createElement("script"); s.src=src; s.onload=res; s.onerror=()=>rej(new Error("Couldn't load the PDF tool — check your internet connection.")); document.head.appendChild(s); }); }
@@ -664,14 +752,14 @@ async function saveEntry(e){ e.preventDefault(); const f=e.target, t=S.entryType
 function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
   const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : ["po","purchase","dc","sret","pret"].includes(t.type) ? (num(t.unit_cost)?fmtM2(q*num(t.unit_cost)):"") : "";
   const where = t.type==="transfer" ? `${esc(locName(t.location_id))} → ${esc(locName(t.to_location_id))}` : esc(locName(t.location_id));
-  const sign = OUT_TYPES.includes(t.type)?"−":(t.type==="adjustment"&&q<0)?"−":(["transfer","bom","po"].includes(t.type)?"":"+");
+  const sign = OUT_TYPES.includes(t.type)?"−":((t.type==="adjustment"||t.type==="cut")&&q<0)?"−":(["transfer","bom","po"].includes(t.type)?"":"+");
   return `<tr><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span></td><td>${it?esc(it.name):esc(t.item_name||"?")+" "+tag("NEW REQUEST","r")}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':t.type==="po"?' <span class="muted">(ordered)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
   <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}${DOC_META[t.type]&&t.batch_id?` · <button class="lnk" onclick="makePdf('${esc(t.batch_id)}')">PDF</button>`:""}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
 function recentList(n){ const r=[...S.d.transactions].filter(t=>t.type!=="consume").sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
   return `<div class="card"><h2>Last ${n} entries</h2><div class="tw"><table class="stack tx"><thead><tr><th>Date · Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr></thead><tbody>${r.map(t=>txRow(t,true)).join("")}</tbody></table></div></div>`; }
 async function delTx(id){ const t=S.d.transactions.find(x=>x.id===id); if(!t) return; const it=itemById(t.item_id);
-  const isProd=t.type==="production"&&t.batch_id;
-  if(!(await ask(`Delete this ${TYPES[t.type].toLowerCase()} line: ${fmtN(t.qty)} × ${it?it.name:""} (${fmtD(t.tx_date)}${t.ref?", "+t.ref:""})?${isProd?"\n\nThe materials used for this batch will be put back too.":""}\n\nThis can't be undone.`,"Delete"))) return;
+  const isProd=(t.type==="production"||t.type==="cut")&&t.batch_id;
+  if(!(await ask(`Delete this ${TYPES[t.type].toLowerCase()} line: ${fmtN(Math.abs(num(t.qty)))} × ${it?it.name:""} (${fmtD(t.tx_date)}${t.ref?", "+t.ref:""})?${isProd?(t.type==="cut"?"\n\nThe whole cutting entry (full piece used + all cut pieces) will be deleted together.":"\n\nThe materials used for this batch will be put back too."):""}\n\nThis can't be undone.`,"Delete"))) return;
   try{ const ids = isProd ? S.d.transactions.filter(x=>x.batch_id===t.batch_id).map(x=>x.id) : [id]; await DB.remove("transactions", ids); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
 
 // ---------------- items
@@ -863,7 +951,7 @@ async function login(e){ e.preventDefault(); const f=e.target; const b=f.querySe
   const {data,error}=await sb.auth.signInWithPassword({email:f.email.value.trim(),password:f.pw.value}); b.disabled=false;
   if(error) return toast(error.message==="Invalid login credentials"?"Wrong email or password":error.message,1);
   S.user=data.user.email; try{ await reload(); render(); }catch(err){ toast(err.message,1); } }
-function resetSession(){ S.review=null; S.bomOpen=null; S.hdr={}; S.lines={}; S.entryType="dc"; S.tab="dash"; S.h={type:"",q:"",from:"",to:"",loc:""}; }
+function resetSession(){ S.cut=null; S.review=null; S.bomOpen=null; S.hdr={}; S.lines={}; S.entryType="dc"; S.tab="dash"; S.h={type:"",q:"",from:"",to:"",loc:""}; }
 async function logout(){ resetSession(); if(IS_API){ const a=getAuth(); setAuth(null); showPinLogin(); try{ await apiPost({op:"logout",token:a&&a.token}); }catch(_){} return; } await sb.auth.signOut(); location.reload(); }
 async function resetDemo(){ if(await ask("Reset demo data back to the sample?","Reset")){ Local.reset(); location.reload(); } }
 
