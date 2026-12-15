@@ -146,6 +146,7 @@ table.lines td.del{text-align:right;width:1%;white-space:nowrap}
   table.stack.cuttbl td[data-l]:not([data-l=Piece])::before{content:attr(data-l)": ";color:var(--muted);font-size:12px}
   .review table.stack.lines td[data-l]::before,table.stack.inner td[data-l]::before,table.stack.bomlist td[data-l=Stock]::before{content:attr(data-l)": ";color:var(--muted);font-size:12px}
   table.stack.inner tr{grid-template-columns:1fr}
+  table.stack.rpt td.act{grid-column:1/-1} table.stack.rpt td.act button{margin:4px 6px 0 0}
   table.stack.rpt td{grid-column:1/-1;text-align:left} table.stack.rpt td[data-l]::before{content:attr(data-l)": ";color:var(--muted);font-size:12px} table.stack.rpt tr{grid-template-columns:1fr}
   table.stack.doclist td.act{grid-column:1/-1;text-align:left} table.stack.doclist td.act button{margin:4px 6px 0 0}
   table.stack.bomlist td.act{grid-column:1/-1;text-align:left} table.stack.bomlist td.act button{margin:4px 6px 0 0}
@@ -609,7 +610,10 @@ async function mAdd(e,t){ e.preventDefault(); const f=e.target, it=findItemByLab
   S.lastDoc=null; render(); const nf=$("#ml"); if(nf) nf.item.focus(); }
 function mDel(t,k){ mLines(t).splice(k,1); render(); }
 async function mClear(t){ if(await ask("Remove all items from this list?","Clear")){ S.lines[t]=[]; render(); } }
-async function mSave(t){ const H=mHdr(t), C=MULTI[t], M=DOC_META[t], P=t==="purchase"; const btn=$("#msave");
+// One save at a time: the button is locked from the first click, so a double tap can't create the same document twice
+async function mSave(t){ if(S.saving) return; S.saving=true; const b=$("#msave"); if(b) b.disabled=true;
+  try{ await mSave_(t); } finally{ S.saving=false; if(b&&b.isConnected&&b.textContent!=="Saving…") b.disabled=false; } }
+async function mSave_(t){ const H=mHdr(t), C=MULTI[t], M=DOC_META[t], P=t==="purchase"; const btn=$("#msave");
   const Ls=mLines(t).filter(l=>num(l.qty)>0);
   if(!Ls.length) return toast(mLines(t).length?"Every quantity is 0 — enter a quantity":"Add at least one item",1);
   if(!String(H.party).trim()) return toast(M.vendor?"Enter the vendor":"Enter the client / site",1);
@@ -694,7 +698,9 @@ function cutAdd(e){ e.preventDefault(); const f=e.target, C=cutState(); const le
   if(C.len && len>=num(C.len)) return toast(`A cut must be shorter than the full piece (${fmtL(C.len)} ft)`,1);
   const ex=C.pieces.find(p=>p.len===len); if(ex) ex.cnt+=cnt; else C.pieces.push({len,cnt}); C.keep=null; S.lastDoc=null; render(); const nf=$("#cl"); if(nf) nf.len.focus({preventScroll:true}); }
 function cutDel(k){ cutState().pieces.splice(k,1); cutState().keep=null; render(); }
-async function cutSave(){ const {C,src,L,bars,used,left,keep}=cutCalc(); const btn=$("#csave");
+async function cutSave(){ if(S.saving) return; S.saving=true; const b=$("#csave"); if(b) b.disabled=true;
+  try{ await cutSave_(); } finally{ S.saving=false; if(b&&b.isConnected&&b.textContent!=="Saving…") b.disabled=false; } }
+async function cutSave_(){ const {C,src,L,bars,used,left,keep}=cutCalc(); const btn=$("#csave");
   if(!src||!L||!C.pieces.length||!(bars>0)) return toast("Fill the material, its length and the cuts",1);
   if(used>L+1e-9) return toast("The cuts are longer than the piece",1);
   const loc=+C.location_id;
@@ -797,6 +803,10 @@ function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
   const sign = OUT_TYPES.includes(t.type)?"−":((t.type==="adjustment"||t.type==="cut")&&q<0)?"−":(["transfer","bom","po"].includes(t.type)?"":"+");
   return `<tr><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span></td><td>${it?esc(it.name):esc(t.item_name||"?")+" "+tag("NEW REQUEST","r")}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':t.type==="po"?' <span class="muted">(ordered)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
   <td>${esc([t.party,t.ref,t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}${DOC_META[t.type]&&t.batch_id?` · <button class="lnk" onclick="makePdf('${esc(t.batch_id)}')">PDF</button>`:""}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
+function docDetail(lines,t,notes){ const R=!!(DOC_META[t]||{}).rate;
+  return `<table class="stack inner"><thead><tr><th>Item</th><th class="n">Qty</th>${R?'<th class="n">Rate</th><th class="n">Amount</th>':""}</tr></thead><tbody>
+    ${lines.map(x=>{ const it=itemById(x.item_id), q=num(x.qty); return `<tr><td data-l="Item">${it?esc(it.name):esc(x.item_name||"?")+" "+tag("NEW REQUEST","r")}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Qty" class="n">${t==="cut"?(q<0?"−":"+"):""}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}</td>${R?`<td data-l="Rate" class="n">${fmtM2(x.unit_cost)}</td><td data-l="Amount" class="n">${fmtM2(q*num(x.unit_cost))}</td>`:""}</tr>`; }).join("")}</tbody></table>
+    <p class="muted" style="margin:6px 0 0">${lines.length} item${lines.length===1?"":"s"}${notes?" · Remarks: "+esc(notes):""}</p>`; }
 // One line per document (DC / PO / Purchase invoice / returns / cutting) — only for the type on screen
 const DOC_TITLES={dc:"Delivery Challans",po:"Purchase Orders",purchase:"Purchase invoices",sret:"Sales Returns",pret:"Purchase Returns",cut:"Cutting entries"};
 function docList(t,n){ n=n||15; const g={};
@@ -810,14 +820,11 @@ function docList(t,n){ n=n||15; const g={};
     const amt=d.lines.reduce((s,x)=>s+num(x.qty)*num(x.unit_cost),0);
     return `<tr class="${open?"sel":""}"><td data-l="Date">${fmtD(d.date)}</td><td data-l="No."><b>${esc(d.ref||"—")}</b></td>
       <td data-l="${V?"Vendor":"Client / Site"}">${esc(d.party||"—")}<div class="muted">${esc(locName(d.loc))}</div></td>
-      <td data-l="Items">${t==="cut"?esc(String(d.notes||"").split(" · ")[0]):`${lines.length} item${lines.length===1?"":"s"}<div class="muted">${esc(items)}</div>`}</td>
-      <td data-l="Qty" class="n">${t==="cut"||units.size!==1?"":fmtN(qty)+" "+esc([...units][0])}</td>
+      ${t==="cut"?`<td data-l="Cut" class="muted">${esc(String(d.notes||"").split(" · ")[0])}</td>`:""}
       ${R?`<td data-l="Amount" class="n">${fmtM2(amt)}</td>`:""}
       <td class="act"><button class="b2 sm" onclick="S.docOpen=${open?"null":`'${esc(d.key)}'`};render()">${open?"Hide":"View"}</button>${DOC_META[t]&&d.batch?`<button class="b2 sm" onclick="makePdf('${esc(d.batch)}')">PDF</button>`:""}${isAdmin()?`<button class="x" onclick="delDoc('${t}','${esc(d.key)}')">Delete</button>`:""}<div class="muted">${esc(d.by||"")}</div></td></tr>
-      ${open?`<tr class="detail"><td colspan="${R?7:6}"><table class="stack inner"><thead><tr><th>Item</th><th class="n">Qty</th>${R?'<th class="n">Rate</th><th class="n">Amount</th>':""}</tr></thead><tbody>
-        ${d.lines.map(x=>{ const it=itemById(x.item_id), q=num(x.qty); return `<tr><td data-l="Item">${it?esc(it.name):esc(x.item_name||"?")}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Qty" class="n">${t==="cut"?(q<0?"−":"+"):""}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}</td>${R?`<td data-l="Rate" class="n">${fmtM2(x.unit_cost)}</td><td data-l="Amount" class="n">${fmtM2(q*num(x.unit_cost))}</td>`:""}</tr>`; }).join("")}</tbody></table>
-        ${d.notes&&t!=="cut"?`<p class="muted" style="margin:6px 0 0">Remarks: ${esc(d.notes)}</p>`:""}</td></tr>`:""}`; }).join("");
-  return `<div class="card"><h2>Recent ${title}${all.length>n?` <span class="muted" style="font-weight:400;font-size:13px">(last ${n} of ${all.length} — all in History)</span>`:""}</h2><div class="tw"><table class="stack doclist"><thead><tr><th>Date</th><th>No.</th><th>${V?"Vendor":"Client / Site"}</th><th>Items</th><th class="n">${t==="cut"?"":"Qty"}</th>${R?'<th class="n">Amount</th>':""}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`; }
+      ${open?`<tr class="detail"><td colspan="${4+(R?1:0)+(t==="cut"?1:0)}">${docDetail(d.lines,t,t==="cut"?"":d.notes)}</td></tr>`:""}`; }).join("");
+  return `<div class="card"><h2>Recent ${title}${all.length>n?` <span class="muted" style="font-weight:400;font-size:13px">(last ${n} of ${all.length} — all in History)</span>`:""}</h2><div class="tw"><table class="stack doclist"><thead><tr><th>Date</th><th>No.</th><th>${V?"Vendor":"Client / Site"}</th>${t==="cut"?"<th>Cut</th>":""}${R?'<th class="n">Amount</th>':""}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`; }
 async function delDoc(t,key){ const lines=S.d.transactions.filter(x=>x.type===t&&(x.batch_id||("id"+x.id))===key); if(!lines.length) return; const f=lines[0];
   if(!(await ask(`Delete ${TYPES[t]} ${f.ref||""}${f.party?" ("+f.party+")":""} — all ${lines.length} line${lines.length===1?"":"s"}?\n\nStock goes back to how it was before this entry. This can't be undone.`,"Delete"))) return;
   try{ await DB.remove("transactions", lines.map(x=>x.id)); S.docOpen=null; await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
@@ -911,12 +918,13 @@ function rpData(){ const R=rpState(); const tx=S.d.transactions;
       const k=t.type+"|"+(t.batch_id||("id"+t.id)); (g[k]||(g[k]={type:t.type,ref:t.ref,date:t.tx_date,party:t.party,loc:t.location_id,by:t.created_by,lines:[]})).lines.push(t); });
     let docs=Object.values(g); if(R.item.trim()) docs=docs.filter(d=>d.lines.some(x=>{ const it=itemById(x.item_id); return ((it?it.sku+" "+it.name:"")+" "+(x.item_name||"")).toLowerCase().includes(R.item.trim().toLowerCase()); }));
     docs.sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.ref||"").localeCompare(String(a.ref||"")));
-    const head=["Date","Type","No.","Client / Vendor","Warehouse","Items","Total qty","Value (Rs.)","Entered by"];
+    const head=["Date","Type","No.","Client / Vendor","Warehouse","Value (Rs.)","Entered by"];
     const rows=docs.map(d=>{ const units=new Set(d.lines.map(x=>(itemById(x.item_id)||{}).unit||"")); const qty=d.lines.reduce((s,x)=>s+Math.abs(num(x.qty)),0);
       const val=["po","purchase","dc","sret","pret"].includes(d.type)?d.lines.reduce((s,x)=>s+num(x.qty)*num(x.unit_cost),0):null;
-      return [fmtD(d.date),TYPES[d.type],d.ref||"",d.party||"",locName(d.loc),d.lines.length,units.size===1&&d.type!=="cut"?fmtN(qty)+" "+[...units][0]:"",val==null?"":val,d.by||""]; });
-    const tot=rows.reduce((s,r)=>s+(num(r[7])||0),0);
-    return {head,rows,num:[5,7],money:[7],total:["","","","","",rows.reduce((s,r)=>s+r[5],0)+" lines","",tot,""],note:`${rows.length} documents`}; }
+      return [fmtD(d.date),TYPES[d.type],d.ref||"",d.party||"",locName(d.loc),val==null?"":val,d.by||""]; });
+    docs.forEach(d=>d.key=d.type+"|"+(d.lines[0].batch_id||("id"+d.lines[0].id)));
+    const tot=rows.reduce((s,r)=>s+(num(r[5])||0),0);
+    return {head,rows,docs,num:[5],money:[5],total:["","","Total","","",tot,""],note:`${rows.length} documents`}; }
   if(R.kind==="stock"){ const items=S.d.items.filter(i=>rpItemOk(i,R)); const m={}; items.forEach(i=>m[i.id]={open:0,inn:0,out:0});
     tx.forEach(t=>{ const r=m[t.item_id]; if(!r||(!R.loc&&t.type==="transfer")) return; txEffect(t).forEach(([loc,d])=>{ if(R.loc&&loc!=R.loc) return; if(R.from&&t.tx_date<R.from) r.open+=d; else if(!R.to||t.tx_date<=R.to){ if(d>0) r.inn+=d; else r.out-=d; } }); });
     const head=["SKU","Item","Category","Unit","Opening","In","Out","Closing","Rate (Rs.)","Closing value (Rs.)"];
@@ -935,7 +943,7 @@ function rpData(){ const R=rpState(); const tx=S.d.transactions;
     const rows=Object.values(g).map(r=>V?[r.party,n(r,"po"),r.val.po||0,n(r,"purchase"),r.val.purchase||0,n(r,"pret"),r.val.pret||0,(r.val.purchase||0)-(r.val.pret||0)]
       :[r.party,n(r,"bom"),pend[r.party]||0,n(r,"dc"),r.val.dc||0,n(r,"sret"),r.val.sret||0,(r.val.dc||0)-(r.val.sret||0)]).sort((a,b)=>b[7]-a[7]||String(a[0]).localeCompare(String(b[0])));
     const sum=k=>rows.reduce((s,r)=>s+num(r[k]),0);
-    return {head,rows,num:[1,2,3,4,5,6,7],money:V?[2,4,6,7]:[4,6,7],total:["Total",sum(1),sum(2),sum(3),sum(4),sum(5),sum(6),sum(7)],note:`${rows.length} ${V?"vendors":"clients"}${V?"":" · value at item cost"}`}; }
+    return {head,rows,parties:rows.map(r=>r[0]),ptypes:types,num:[1,2,3,4,5,6,7],money:V?[2,4,6,7]:[4,6,7],total:["Total",sum(1),sum(2),sum(3),sum(4),sum(5),sum(6),sum(7)],note:`${rows.length} ${V?"vendors":"clients"}${V?"":" · value at item cost"}`}; }
   if(R.kind==="pending"){ const rows=[];
     bomDocs().filter(d=>rpInRange({tx_date:d.date},R)&&rpPartyOk(d.party,R)&&(!R.loc||d.loc==R.loc)).forEach(d=>d.rows.forEach(r=>{ if(r.rem<=0) return;
       const it=itemById(r.item_id); if(R.item.trim()&&!((it?it.sku+" ":"")+r.name).toLowerCase().includes(R.item.trim().toLowerCase())) return;
@@ -964,11 +972,22 @@ function vReports(){ const R=rpState(), D=rpData();
       <div style="align-self:end"><button type="button" class="lnk" onclick="S.rp=null;S.rp=Object.assign(rpState(),{kind:'${R.kind}'});render()">Clear filters</button></div>
     </form>
     <p class="muted rpnote">${esc(RP_KINDS.find(k=>k[0]===R.kind)[1])} · ${R.from?fmtD(R.from):"start"} to ${R.to?fmtD(R.to):"today"} · ${R.loc?"<b>"+esc(locName(+R.loc))+"</b>":"all warehouses"} · ${esc(D.note)}</p>
-    <div class="tw"><table class="stack rpt"><thead><tr>${D.head.map((h,k)=>`<th class="${D.num.includes(k)?"n":""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>
-      ${D.rows.slice(0,1000).map(r=>`<tr>${r.map((v,k)=>`<td data-l="${esc(D.head[k])}" class="${D.num.includes(k)?"n":""}">${cell(v,k)}</td>`).join("")}</tr>`).join("")||`<tr><td colspan="${D.head.length}" class="muted" style="text-align:center">Nothing matches these filters.</td></tr>`}
-      ${D.total&&D.rows.length?`<tr class="tot">${D.total.map((v,k)=>`<td class="${D.num.includes(k)?"n":""}" ${v===""?"":`data-l="${esc(D.head[k])}"`}><b>${cell(v,k)}</b></td>`).join("")}</tr>`:""}</tbody></table></div>
+    <div class="tw"><table class="stack rpt"><thead><tr>${D.head.map((h,k)=>`<th class="${D.num.includes(k)?"n":""}">${esc(h)}</th>`).join("")}${D.docs||D.parties?"<th></th>":""}</tr></thead><tbody>
+      ${D.rows.slice(0,1000).map((r,i)=>{ const key=D.docs?D.docs[i].key:D.parties?"p|"+D.parties[i]:null, open=key&&S.rpOpen===key;
+        return `<tr class="${open?"sel":""}">${r.map((v,k)=>`<td data-l="${esc(D.head[k])}" class="${D.num.includes(k)?"n":""}">${cell(v,k)}</td>`).join("")}${key?`<td class="act"><button class="b2 sm" onclick="rpOpen('${esc(key)}')">${open?"Hide":"View"}</button>${D.docs&&DOC_META[D.docs[i].type]&&D.docs[i].lines[0].batch_id?`<button class="b2 sm" onclick="makePdf('${esc(D.docs[i].lines[0].batch_id)}')">PDF</button>`:""}</td>`:""}</tr>
+        ${open?`<tr class="detail"><td colspan="${D.head.length+1}">${D.docs?docDetail(D.docs[i].lines,D.docs[i].type,D.docs[i].lines[0].notes):partyDocs(D.parties[i],D.ptypes)}</td></tr>`:""}`; }).join("")||`<tr><td colspan="${D.head.length}" class="muted" style="text-align:center">Nothing matches these filters.</td></tr>`}
+      ${D.total&&D.rows.length?`<tr class="tot">${D.total.map((v,k)=>`<td class="${D.num.includes(k)?"n":""}" ${v===""?"":`data-l="${esc(D.head[k])}"`}><b>${cell(v,k)}</b></td>`).join("")}${D.docs||D.parties?"<td></td>":""}</tr>`:""}</tbody></table></div>
     ${D.rows.length>1000?`<p class="muted">Showing 1000 of ${D.rows.length} — export CSV for all.</p>`:""}</div>`; }
-function rpSet(k,v){ if(!k) return; const R=rpState(); R[k]=v; if(k==="kind"){ R.status=""; R.type=""; } render(); }
+function rpOpen(key){ S.rpOpen=S.rpOpen===key?null:key; S.rpOpen2=null; render(); }
+function partyDocs(party,types){ const R=rpState(), g={};
+  S.d.transactions.filter(t=>types.includes(t.type)&&String(t.party||"").trim()===party&&rpInRange(t,R)&&(!R.loc||t.location_id==R.loc)).forEach(t=>{ const k=t.type+"|"+(t.batch_id||("id"+t.id)); (g[k]||(g[k]={key:k,type:t.type,ref:t.ref,date:t.tx_date,lines:[]})).lines.push(t); });
+  const docs=Object.values(g).sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.ref||"").localeCompare(String(a.ref||"")));
+  if(!docs.length) return `<p class="muted">No documents.</p>`;
+  return `<table class="stack inner"><thead><tr><th>Date</th><th>Type</th><th>No.</th><th class="n">Value</th><th></th></tr></thead><tbody>${docs.map(d=>{ const open=S.rpOpen2===d.key, val=["po","purchase","dc","sret","pret"].includes(d.type)?d.lines.reduce((s,x)=>s+num(x.qty)*num(x.unit_cost),0):null;
+    return `<tr><td data-l="Date">${fmtD(d.date)}</td><td data-l="Type"><span class="t-${d.type}"><b>${TYPES[d.type]}</b></span></td><td data-l="No."><b>${esc(d.ref||"—")}</b> <span class="muted">· ${d.lines.length} item${d.lines.length===1?"":"s"}</span></td><td data-l="Value" class="n">${val==null?"":fmtM2(val)}</td>
+      <td class="act"><button class="b2 sm" onclick="S.rpOpen2=${open?"null":`'${esc(d.key)}'`};render()">${open?"Hide":"View"}</button>${DOC_META[d.type]&&d.lines[0].batch_id?`<button class="b2 sm" onclick="makePdf('${esc(d.lines[0].batch_id)}')">PDF</button>`:""}</td></tr>
+      ${open?`<tr class="detail"><td colspan="5">${docDetail(d.lines,d.type,d.lines[0].notes)}</td></tr>`:""}`; }).join("")}</tbody></table>`; }
+function rpSet(k,v){ if(!k) return; const R=rpState(); R[k]=v; if(k==="kind"){ R.status=""; R.type=""; } S.rpOpen=null; S.rpOpen2=null; render(); }
 function rpExport(){ const R=rpState(), D=rpData(); const rows=[D.head].concat(D.rows); if(D.total&&D.rows.length) rows.push(D.total);
   download(`report-${R.kind}-${R.from||"start"}-to-${R.to||today()}.csv`, csv(rows)); }
 
