@@ -72,6 +72,7 @@ function api(req) {
       default: throw new Error('Unknown operation');
     }
   } finally {
+    SpreadsheetApp.flush();   // write everything before the next request reads (stops duplicate DC numbers)
     lock.releaseLock();
   }
 }
