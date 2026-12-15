@@ -26,7 +26,7 @@ var TABLES = {
 var NUM_COLS = ['id','lead_days','vendor_id','unit_cost','sell_price','reorder_level','reorder_qty','finished_item_id','material_item_id','qty_per_unit','item_id','location_id','to_location_id','qty','unit_price','discount'];
 var BOOL_COLS = ['active'];
 var UNIQUE = { items: 'sku', locations: 'name', vendors: 'name' };
-var TX_TYPES = ['purchase','po','dc','bom','sret','pret','sale','adjustment','transfer','production','consume'];
+var TX_TYPES = ['purchase','po','dc','bom','cut','sret','pret','sale','adjustment','transfer','production','consume'];
 
 // ---------------------------------------------------------------- web app
 function doGet() {
@@ -110,10 +110,13 @@ function authorize_(req) {
   if (CURRENT_ROLE === 'admin') return;
   if (req.op === 'load' || req.op === 'report') return;
   if (req.op === 'insert' && req.table === 'transactions') {
-    if (CURRENT_ROLE !== 'manager' && [].concat(req.rows || []).some(function (r) { return r && r.type === 'dc'; }))
-      throw new Error('Only an Admin or Warehouse Manager can create a Delivery Challan.');
+    if (CURRENT_ROLE !== 'manager' && [].concat(req.rows || []).some(function (r) { return r && (r.type === 'dc' || r.type === 'cut'); }))
+      throw new Error('Only an Admin or Warehouse Manager can create a Delivery Challan or a Cutting entry.');
     return;
   }
+  // Manager may add the cut-piece items that a Cutting entry creates
+  if (req.op === 'insert' && req.table === 'items' && CURRENT_ROLE === 'manager' &&
+      [].concat(req.rows || []).every(function (r) { return r && r.category === 'Cut pieces'; })) return;
   throw new Error('Only an Admin can do this. Ask your admin.');
 }
 
@@ -401,7 +404,7 @@ function validate_(t, r, ctx) {
     } else if (!has('items', r.item_id)) throw new Error('Item not found.');
     if (!has('locations', r.location_id)) throw new Error('Location not found.');
     if (!r.qty) throw new Error('Quantity is required.');
-    if (r.type !== 'adjustment' && r.qty <= 0) throw new Error('Quantity must be more than 0.');
+    if (r.type !== 'adjustment' && r.type !== 'cut' && r.qty <= 0) throw new Error('Quantity must be more than 0.');   // cut: − full piece used, + pieces made
     if (r.type === 'transfer') {
       if (!has('locations', r.to_location_id)) throw new Error('To location not found.');
       if (r.to_location_id === r.location_id) throw new Error('From and To must be different.');
@@ -441,7 +444,7 @@ function insert_(t, rows) {
 }
 
 // Auto document numbers: DC-0001…, BOM-0001… (one number per saved document / batch).
-var DOC_PREFIX = { dc: 'DC-', bom: 'BOM-', po: 'PO-', sret: 'SR-', pret: 'PR-' };
+var DOC_PREFIX = { dc: 'DC-', bom: 'BOM-', po: 'PO-', cut: 'CUT-', sret: 'SR-', pret: 'PR-' };
 function assignDocNumbers_(recs, existing) {
   var max = {};
   Object.keys(DOC_PREFIX).forEach(function (type) {
