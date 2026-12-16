@@ -67,7 +67,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .tg{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11.5px;font-weight:600;background:#edf2f7;color:#4a5568;white-space:nowrap}
 .tg.g{background:#c6f6d5;color:#22543d}.tg.o{background:#feebc8;color:#7b341e}.tg.r{background:#fed7d7;color:#9b2c2c}.tg.b{background:#bee3f8;color:#2a4365}.tg.gr{background:#edf2f7;color:#718096}
 tr.newreq td{background:#fff5f5} tr.newreq td:first-child{box-shadow:inset 3px 0 0 #e53e3e}
-tr.skip td{opacity:.55} tr.sel td{background:#f7fafc} tr.detail>td{background:#f7fafc;padding:8px}
+tr.skip td{opacity:.55} tr.cxl td{color:#a0aec0;background:#fcfcfd} tr.cxl td b{text-decoration:line-through} .cxlnote{font-size:11.5px;color:#c05621!important;white-space:normal} tr.sel td{background:#f7fafc} tr.detail>td{background:#f7fafc;padding:8px}
 input.qin{width:90px;text-align:right;padding:6px 8px}
 .csvbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;background:#fafbfc}
 .filebtn{background:#fff;color:var(--navy);border:1px solid #cbd2dc;padding:5px 10px;border-radius:7px;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;margin:0}
@@ -206,6 +206,7 @@ const Local = {
     if(t==="items") this.data.bom=this.data.bom.filter(b=>!ids.includes(b.finished_item_id)&&!ids.includes(b.material_item_id));
     if(t==="vendors") this.data.items.forEach(i=>{ if(ids.includes(i.vendor_id)) i.vendor_id=null; });
     this.save(this.data); },
+  async cancel(ids,note){ ids=[].concat(ids); const st=`Cancelled by ${S.user||"user"} on ${today()}${note?": "+note:""}`; this.data.transactions.forEach(r=>{ if(ids.includes(r.id)&&!r.cancelled) r.cancelled=st; }); this.save(this.data); },
   check(t,r,id){ const uniq={items:"sku",locations:"name",vendors:"name"}[t];
     if(uniq && this.data[t].some(x=>x.id!==id && String(x[uniq]).toLowerCase()===String(r[uniq]).toLowerCase())) throw new Error(`"${r[uniq]}" already exists.`); },
   reset(){ localStorage.removeItem(this.key); }
@@ -216,7 +217,8 @@ const Remote = {
   async all(t){ const out=[]; const page=1000; for(let from=0;;from+=page){ const {data,error}=await sb.from(t).select("*").order("id").range(from,from+page-1); if(error) throw error; out.push(...data); if(data.length<page) break; } return out; },
   async insert(t,rows){ const {data,error}=await sb.from(t).insert(rows).select(); if(error) throw friendly(error); return data; },
   async update(t,id,patch){ const {error}=await sb.from(t).update(patch).eq("id",id); if(error) throw friendly(error); },
-  async remove(t,ids){ const {error}=await sb.from(t).delete().in("id",[].concat(ids)); if(error) throw friendly(error); }
+  async remove(t,ids){ const {error}=await sb.from(t).delete().in("id",[].concat(ids)); if(error) throw friendly(error); },
+  async cancel(ids,note){ const {error}=await sb.from("transactions").update({cancelled:`Cancelled by ${S.user||"user"} on ${today()}${note?": "+note:""}`}).in("id",[].concat(ids)); if(error) throw friendly(error); }
 };
 function friendly(e){ const m=e.message||String(e);
   if(e.code==="23505") return new Error("That name/SKU already exists.");
@@ -230,7 +232,8 @@ const Gas = {
   async loadAll(){ const r=await gas({op:"load"}); S.user=r.user; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; S.company=r.settings.COMPANY||null; } return r.data; },
   insert:(t,rows)=>gas({op:"insert",table:t,rows:[].concat(rows)}),
   update:(t,id,patch)=>gas({op:"update",table:t,id,patch}),
-  remove:(t,ids)=>gas({op:"remove",table:t,ids:[].concat(ids)})
+  remove:(t,ids)=>gas({op:"remove",table:t,ids:[].concat(ids)}),
+  cancel:(ids,note)=>gas({op:"cancel",ids:[].concat(ids),note})
 };
 const AUTH_KEY="inv_team_login";
 function getAuth(){ try{ return JSON.parse(localStorage.getItem(AUTH_KEY))||null; }catch(e){ return null; } }
@@ -246,13 +249,16 @@ const Api = {
   async loadAll(){ const r=await apiCall({op:"load"}); S.user=r.user||(getAuth()||{}).name; S.role=r.role||(getAuth()||{}).role; if(r.settings){ if(r.settings.BUSINESS_NAME) CFG.BUSINESS_NAME=r.settings.BUSINESS_NAME; if(r.settings.CURRENCY) CUR=r.settings.CURRENCY; S.company=r.settings.COMPANY||null; } return r.data; },
   insert:(t,rows)=>apiCall({op:"insert",table:t,rows:[].concat(rows)}),
   update:(t,id,patch)=>apiCall({op:"update",table:t,id,patch}),
-  remove:(t,ids)=>apiCall({op:"remove",table:t,ids:[].concat(ids)})
+  remove:(t,ids)=>apiCall({op:"remove",table:t,ids:[].concat(ids)}),
+  cancel:(ids,note)=>apiCall({op:"cancel",ids:[].concat(ids),note})
 };
 const DB = IS_GAS ? Gas : IS_API ? Api : LIVE ? Remote : Local;
 
 // ---------------- state
 const S = { company:(()=>{ try{ return JSON.parse(localStorage.getItem("invtracker_company"))||null; }catch(e){ return null; } })(), tab:"dash", user:null, d:{locations:[],vendors:[],items:[],bom:[],transactions:[]}, year:new Date().getFullYear(), loc:null, entryType:"dc", hdr:{}, lines:{} };
-async function reload(){ if(DB.loadAll){ const d=await DB.loadAll(); TABLES.forEach(t=>S.d[t]=d[t]||[]); } else { const res=await Promise.all(TABLES.map(t=>DB.all(t))); TABLES.forEach((t,i)=>S.d[t]=res[i]); } compute(); }
+async function reload(){ if(DB.loadAll){ const d=await DB.loadAll(); TABLES.forEach(t=>S.d[t]=d[t]||[]); } else { const res=await Promise.all(TABLES.map(t=>DB.all(t))); TABLES.forEach((t,i)=>S.d[t]=res[i]); }
+  // cancelled entries stay visible (lists, history, PDF) but never count for stock, pending BOMs or reports
+  S.d.allTx=S.d.transactions; S.d.transactions=S.d.allTx.filter(t=>!t.cancelled); compute(); }
 
 function compute(){
   const {items,transactions}=S.d;
@@ -407,7 +413,7 @@ function vEntry(){
 // ---------------- auto document numbers (server assigns in Google Sheet mode; same rule here for preview/demo)
 const DOC_PREFIX={dc:"DC-",bom:"BOM-",po:"PO-",cut:"CUT-",sret:"SR-",pret:"PR-"};
 function nextDocRef(type, txs){ const p=DOC_PREFIX[type]; if(!p) return ""; const re=new RegExp("^"+p+"(\\d+)$","i"); let mx=0;
-  (txs||S.d.transactions).forEach(x=>{ const m=x.type===type&&String(x.ref||"").trim().match(re); if(m) mx=Math.max(mx,+m[1]); }); return p+String(mx+1).padStart(4,"0"); }
+  (txs||S.d.allTx||S.d.transactions).forEach(x=>{ const m=x.type===type&&String(x.ref||"").trim().match(re); if(m) mx=Math.max(mx,+m[1]); }); return p+String(mx+1).padStart(4,"0"); }
 function assignDocNumbers(rows, txs){ const given={}; rows.forEach(r=>{ if(!DOC_PREFIX[r.type]||(r.ref&&String(r.ref).trim())) return; const k=r.type+"|"+(r.batch_id||r.id);
   if(!given[k]){ given[k]=nextDocRef(r.type, txs.concat(rows.filter(x=>x.ref))); } r.ref=given[k]; }); }
 // ---------------- multi-item entry: BOM Issue / Purchase invoice
@@ -540,14 +546,17 @@ function bomListCard(t){
       <td data-l="Items">${d.rows.length}${d.newCount?` ${tag(d.newCount+" NEW","r")}`:""}</td><td data-l="Status">${statusTag(d.status)}</td><td data-l="Stock">${stockTag(d.stock)}</td>
       <td class="act"><button class="b2 sm" onclick="S.bomOpen=${open?"null":`'${esc(d.key)}'`};render()">${open?"Hide":"View"}</button>
         <button class="b2 sm" onclick="makePdf('${esc(d.key)}')">PDF</button>
-        ${canDC()&&d.status!=="Completed"?`<button class="b sm" ${d.stock==="None"?'disabled title="Nothing in stock for this BOM yet"':""} onclick="startBomDc('${esc(d.key)}')">Create DC</button>`:""}${isAdmin()?`<button class="x" onclick="delBom('${esc(d.key)}')">Delete</button>`:""}</td></tr>
-      ${open?`<tr class="detail"><td colspan="6">${bomDetail(d)}</td></tr>`:""}`; }).join("");
+        ${canDC()&&d.status!=="Completed"?`<button class="b sm" ${d.stock==="None"?'disabled title="Nothing in stock for this BOM yet"':""} onclick="startBomDc('${esc(d.key)}')">Create DC</button>`:""}${canCancel("bom")?`<button class="x" onclick="cancelDoc('bom','${esc(d.key)}')">Cancel</button>`:""}</td></tr>
+      ${open?`<tr class="detail"><td colspan="6">${bomDetail(d)}</td></tr>`:""}`; }).join("")+(t==="bom"&&S.bomAll?cancelledBoms():"");
   return `<div class="card"><div class="row" style="justify-content:space-between;align-items:center;margin:0 0 6px"><h2 style="margin:0">${t==="dc"?"Pending BOM Requisitions":"BOM Requisitions"}</h2>
-    ${t==="bom"?`<label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${S.bomAll?"checked":""} onchange="S.bomAll=this.checked;render()"> Show completed</label>`:""}</div>
+    ${t==="bom"?`<label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${S.bomAll?"checked":""} onchange="S.bomAll=this.checked;render()"> Show completed &amp; cancelled</label>`:""}</div>
     ${t==="dc"?`<p class="muted" style="margin-top:0">Click <b>Create DC</b> to make a draft from a requisition. You can edit it and will see a review before it is final.</p>`:""}
     ${rows?`<table class="stack bomlist"><thead><tr><th>BOM</th><th>Client / Project</th><th>Items</th><th>Status</th><th>Stock</th><th></th></tr></thead><tbody>${rows}</tbody></table>`:`<p class="muted">No ${onlyOpen?"pending ":""}BOM requisitions.</p>`}
     ${!canDC()&&t==="bom"?`<p class="muted">Delivery Challans are created by the Admin or Warehouse Manager.</p>`:""}</div>`;
 }
+function cancelledBoms(){ const g={}; (S.d.allTx||[]).filter(x=>x.type==="bom"&&x.cancelled).forEach(x=>{ const k=x.batch_id||("id"+x.id); (g[k]||(g[k]={key:k,batch:x.batch_id,ref:x.ref,party:x.party,date:x.tx_date,loc:x.location_id,by:x.created_by,cancelled:x.cancelled,n:0})).n++; });
+  return Object.values(g).sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(d=>`<tr class="cxl"><td data-l="BOM"><b>${esc(d.ref||"—")}</b><div class="muted">${fmtD(d.date)}${d.by?" · "+esc(d.by):""}</div></td><td data-l="Client">${esc(d.party||"")}<div class="muted">${esc(locName(d.loc))}</div></td>
+    <td data-l="Items">${d.n}</td><td data-l="Status">${tag("CANCELLED","r")}</td><td data-l="Note" class="muted cxlnote">${esc(d.cancelled)}</td><td class="act">${d.batch?`<button class="b2 sm" onclick="makePdf('${esc(d.batch)}')">PDF</button>`:""}</td></tr>`).join(""); }
 function bomDetail(d){
   return `<table class="stack inner"><thead><tr><th>Item</th><th class="n">Requested</th><th class="n">Issued</th><th class="n">Pending</th><th class="n">In stock</th><th></th></tr></thead><tbody>
   ${d.rows.map(r=> r.isNew ? `<tr class="newreq"><td data-l="Item"><b>${esc(r.name)}</b> ${tag("NEW REQUEST","r")}<div class="muted">Not in the item list</div></td><td data-l="Requested" class="n">${fmtN(r.req)}</td><td data-l="Issued" class="n">0</td><td data-l="Pending" class="n">${fmtN(r.rem)}</td><td data-l="In stock" class="n">—</td>
@@ -779,9 +788,12 @@ function makeBomPdf(doc,lines){ const f=lines[0], m=bomMeta(f), co=S.company||{}
   doc.setFont("helvetica","normal"); doc.setFontSize(9); const cw=(R-L)/3;
   ["Requested by","Checked by","Approved by"].forEach((lbl,i)=>{ const x=L+i*cw; doc.setDrawColor(120); doc.line(x+4,sy,x+cw-4,sy); doc.text(lbl,x+cw/2,sy+4,{align:"center"}); if(i===0&&f.created_by){ doc.setFontSize(8); doc.text(String(f.created_by),x+cw/2,sy-2,{align:"center"}); doc.setFontSize(9); } });
   const pages=doc.getNumberOfPages(); for(let i=1;i<=pages;i++){ doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(130); doc.text(`${(co.name||CFG.BUSINESS_NAME||"").trim()} · BOM ${f.ref||""} · page ${i} of ${pages}`, W/2, 293, {align:"center"}); doc.setTextColor(20); }
-  const fname=(String(f.ref||"BOM").replace(/[^A-Za-z0-9._-]+/g,"-"))+".pdf"; doc.save(fname); toast("PDF downloaded: "+fname); }
+  const fname=(String(f.ref||"BOM").replace(/[^A-Za-z0-9._-]+/g,"-"))+".pdf"; stampCancelled(doc,f); doc.save(fname); toast("PDF downloaded: "+fname); }
+function stampCancelled(doc,f){ if(!f.cancelled) return; const n=doc.getNumberOfPages();
+  for(let i=1;i<=n;i++){ doc.setPage(i); doc.setTextColor(214,40,40); doc.setFont("helvetica","bold"); doc.setFontSize(64); doc.text("CANCELLED",105,170,{align:"center",angle:35});
+    doc.setFontSize(9); doc.text(String(f.cancelled).slice(0,140),105,286,{align:"center"}); doc.setTextColor(20); } }
 async function makePdf(batch){
-  const lines=S.d.transactions.filter(x=>x.batch_id===batch && x.type!=="consume").sort((a,b)=>a.id-b.id);
+  const lines=(S.d.allTx||S.d.transactions).filter(x=>x.batch_id===batch && x.type!=="consume").sort((a,b)=>a.id-b.id);
   if(!lines.length) return toast("Document not found",1);
   const f=lines[0], t=f.type, M=DOC_META[t]; if(!M) return toast("No PDF for this entry type",1);
   try{ toast("Preparing PDF…"); await loadPdfLib(); }catch(e){ return toast(e.message,1); }
@@ -818,7 +830,7 @@ async function makePdf(batch){
   const cw=(Rt-L)/3; M.sign.forEach((lbl,i)=>{ const x=L+i*cw; doc.setDrawColor(120); doc.line(x+4,sy,x+cw-4,sy); doc.text(lbl,x+cw/2,sy+5,{align:"center"}); if(i===0&&f.created_by){ doc.setFontSize(8); doc.text(String(f.created_by),x+cw/2,sy-2,{align:"center"}); doc.setFontSize(9); } });
   const pages=doc.getNumberOfPages(); for(let i=1;i<=pages;i++){ doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(130); doc.text(`${name} · ${M.pdf} ${f.ref||""} · page ${i} of ${pages}`, W/2, 290, {align:"center"}); }
   const fname=(String(f.ref||M.pdf).replace(/[^A-Za-z0-9._-]+/g,"-"))+".pdf";
-  doc.save(fname); toast("PDF downloaded: "+fname);
+  stampCancelled(doc,f); doc.save(fname); toast("PDF downloaded: "+fname);
 }
 function entryItemChanged(sel){ const it=itemById(+sel.value); const f=$("#ef"); const info=$("#einfo"); if(!it){info.style.display="none";return;}
   if(f.unit_price && !f.unit_price.value) f.unit_price.value=it.sell_price||"";
@@ -853,18 +865,14 @@ function txRow(t, del){ const it=itemById(t.item_id); const q=num(t.qty);
   const amt = t.type==="sale" ? fmtM2(q*num(t.unit_price)-num(t.discount)) : ["po","purchase","dc","sret","pret"].includes(t.type) ? (num(t.unit_cost)?fmtM2(q*num(t.unit_cost)):"") : "";
   const where = t.type==="transfer" ? `${esc(locName(t.location_id))} → ${esc(locName(t.to_location_id))}` : esc(locName(t.location_id));
   const sign = OUT_TYPES.includes(t.type)?"−":((t.type==="adjustment"||t.type==="cut")&&q<0)?"−":(["transfer","bom","po"].includes(t.type)?"":"+");
-  return `<tr><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span></td><td>${it?esc(it.name):esc(t.item_name||"?")+" "+tag("NEW REQUEST","r")}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':t.type==="po"?' <span class="muted">(ordered)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
-  <td>${esc([t.party,t.ref,t.type==="bom"?bomMeta(t).rm:t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}${DOC_META[t.type]&&t.batch_id?` · <button class="lnk" onclick="makePdf('${esc(t.batch_id)}')">PDF</button>`:""}</div></td>${del&&t.type!=="consume"&&isAdmin()?`<td><button class="x" onclick="delTx(${t.id})">Delete</button></td>`:del?"<td></td>":""}</tr>`; }
+  return `<tr class="${t.cancelled?"cxl":""}"><td data-l="Date">${fmtD(t.tx_date)} · <span class="t-${t.type}"><b>${TYPES[t.type]}</b></span>${t.cancelled?` ${tag("CANCELLED","r")}`:""}</td><td>${it?esc(it.name):esc(t.item_name||"?")+" "+tag("NEW REQUEST","r")}<div class="muted">${it?esc(it.sku):""}</div></td><td data-l="Location">${where}</td><td data-l="Qty" class="n">${sign}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}${t.type==="bom"?' <span class="muted">(request)</span>':t.type==="po"?' <span class="muted">(ordered)</span>':""}</td><td ${amt?'data-l="Amount" ':''}class="n">${amt}</td>
+  <td>${esc([t.party,t.ref,t.type==="bom"?bomMeta(t).rm:t.reason,t.notes].filter(Boolean).join(" · "))}<div class="muted">${esc(t.created_by||"")}${DOC_META[t.type]&&t.batch_id?` · <button class="lnk" onclick="makePdf('${esc(t.batch_id)}')">PDF</button>`:""}</div>${t.cancelled?`<div class="muted cxlnote">${esc(t.cancelled)}</div>`:""}</td>${del&&t.type!=="consume"&&!t.cancelled&&canCancel(t.type)?`<td><button class="x" onclick="cancelTx(${t.id})">Cancel</button></td>`:del?"<td></td>":""}</tr>`; }
 function docDetail(lines,t,notes){ const R=!!(DOC_META[t]||{}).rate;
   return `<table class="stack inner"><thead><tr><th>Item</th><th class="n">Qty</th>${R?'<th class="n">Rate</th><th class="n">Amount</th>':""}</tr></thead><tbody>
     ${lines.map(x=>{ const it=itemById(x.item_id), q=num(x.qty); return `<tr><td data-l="Item">${it?esc(it.name):esc(x.item_name||"?")+" "+tag("NEW REQUEST","r")}<div class="muted">${it?esc(it.sku):""}${t==="bom"&&bomMeta(x).rm?" · "+esc(bomMeta(x).rm):""}</div></td><td data-l="Qty" class="n">${t==="cut"?(q<0?"−":"+"):""}${fmtN(Math.abs(q))} ${it?esc(it.unit||""):""}</td>${R?`<td data-l="Rate" class="n">${fmtM2(x.unit_cost)}</td><td data-l="Amount" class="n">${fmtM2(q*num(x.unit_cost))}</td>`:""}</tr>`; }).join("")}</tbody></table>
     <p class="muted" style="margin:6px 0 0">${lines.length} item${lines.length===1?"":"s"}${notes?" · Remarks: "+esc(notes):""}</p>`; }
 // ---------- BOM: delete (Admin) + items from a CSV template
-async function delBom(key){ const lines=S.d.transactions.filter(x=>x.type==="bom"&&(x.batch_id||("id"+x.id))===key); if(!lines.length) return; const f=lines[0];
-  const dcs=[...new Set(S.d.transactions.filter(x=>x.type==="dc"&&x.against===key).map(x=>x.ref||"DC"))];
-  const warn=dcs.length?`\n\n${dcs.length} Delivery Challan${dcs.length>1?"s were":" was"} made against this BOM (${dcs.join(", ")}). ${dcs.length>1?"They stay as they are":"It stays as it is"} — stock does not change — but will no longer be linked to a BOM.`:"\n\nA BOM is a request only, so stock does not change.";
-  if(!(await ask(`Delete BOM Requisition ${f.ref||""}${f.party?" ("+f.party+")":""} — all ${lines.length} item${lines.length===1?"":"s"}?${warn}\n\nThis can't be undone.`,"Delete BOM"))) return;
-  try{ await DB.remove("transactions", lines.map(x=>x.id)); S.bomOpen=null; await reload(); render(); toast(`BOM ${f.ref||""} deleted`); }catch(e){ toast(e.message,1); } }
+
 function bomTemplate(){ const rows=[["SKU","Item name","Unit","Qty","Remark"]].concat(activeItems().slice().sort((a,b)=>String(a.name).localeCompare(String(b.name))).map(i=>[i.sku,i.name,i.unit||"","",""]));
   download("BOM-items-template.csv", csv(rows)); toast("Template downloaded — fill Qty (and Remark) for the items you need, leave the rest blank, then upload it"); }
 async function bomUpload(inp){ const file=inp.files&&inp.files[0]; inp.value=""; if(!file) return;
@@ -887,7 +895,7 @@ async function bomUpload(inp){ const file=inp.files&&inp.files[0]; inp.value="";
 // One line per document (DC / PO / Purchase invoice / returns / cutting) — only for the type on screen
 const DOC_TITLES={dc:"Delivery Challans",po:"Purchase Orders",purchase:"Purchase invoices",sret:"Sales Returns",pret:"Purchase Returns",cut:"Cutting entries"};
 function docList(t,n){ n=n||15; const g={};
-  S.d.transactions.filter(x=>x.type===t).forEach(x=>{ const k=x.batch_id||("id"+x.id); const d=g[k]||(g[k]={key:k,batch:x.batch_id,ref:x.ref,party:x.party,date:x.tx_date,loc:x.location_id,by:x.created_by,notes:x.notes,maxId:0,lines:[]}); d.lines.push(x); d.maxId=Math.max(d.maxId,x.id); });
+  (S.d.allTx||S.d.transactions).filter(x=>x.type===t).forEach(x=>{ const k=x.batch_id||("id"+x.id); const d=g[k]||(g[k]={key:k,batch:x.batch_id,ref:x.ref,party:x.party,date:x.tx_date,loc:x.location_id,by:x.created_by,notes:x.notes,cancelled:x.cancelled,maxId:0,lines:[]}); d.lines.push(x); d.maxId=Math.max(d.maxId,x.id); });
   const all=Object.values(g).sort((a,b)=>b.maxId-a.maxId), docs=all.slice(0,n), M=DOC_META[t]||{}, R=!!M.rate, V=!!M.vendor;
   const title=DOC_TITLES[t]||TYPES[t];
   if(!docs.length) return `<div class="card"><h2>Recent ${title}</h2><p class="muted">No ${title.toLowerCase()} yet.</p></div>`;
@@ -895,22 +903,31 @@ function docList(t,n){ n=n||15; const g={};
     const names=lines.map(x=>lineName(x)); const items=names.slice(0,2).join(", ")+(names.length>2?` +${names.length-2} more`:"");
     const units=new Set(lines.map(x=>(itemById(x.item_id)||{}).unit||"")); const qty=lines.reduce((s,x)=>s+Math.abs(num(x.qty)),0);
     const amt=d.lines.reduce((s,x)=>s+num(x.qty)*num(x.unit_cost),0);
-    return `<tr class="${open?"sel":""}"><td data-l="Date">${fmtD(d.date)}</td><td data-l="No."><b>${esc(d.ref||"—")}</b></td>
+    return `<tr class="${open?"sel":""} ${d.cancelled?"cxl":""}"><td data-l="Date">${fmtD(d.date)}</td><td data-l="No."><b>${esc(d.ref||"—")}</b>${d.cancelled?` ${tag("CANCELLED","r")}<div class="muted cxlnote">${esc(d.cancelled)}</div>`:""}</td>
       <td data-l="${V?"Vendor":"Client / Site"}">${esc(d.party||"—")}<div class="muted">${esc(locName(d.loc))}</div></td>
       ${t==="cut"?`<td data-l="Cut" class="muted">${esc(String(d.notes||"").split(" · ")[0])}</td>`:""}
       ${R?`<td data-l="Amount" class="n">${fmtM2(amt)}</td>`:""}
-      <td class="act"><button class="b2 sm" onclick="S.docOpen=${open?"null":`'${esc(d.key)}'`};render()">${open?"Hide":"View"}</button>${DOC_META[t]&&d.batch?`<button class="b2 sm" onclick="makePdf('${esc(d.batch)}')">PDF</button>`:""}${isAdmin()?`<button class="x" onclick="delDoc('${t}','${esc(d.key)}')">Delete</button>`:""}<div class="muted">${esc(d.by||"")}</div></td></tr>
+      <td class="act"><button class="b2 sm" onclick="S.docOpen=${open?"null":`'${esc(d.key)}'`};render()">${open?"Hide":"View"}</button>${DOC_META[t]&&d.batch?`<button class="b2 sm" onclick="makePdf('${esc(d.batch)}')">PDF</button>`:""}${!d.cancelled&&canCancel(t)?`<button class="x" onclick="cancelDoc('${t}','${esc(d.key)}')">Cancel</button>`:""}<div class="muted">${esc(d.by||"")}</div></td></tr>
       ${open?`<tr class="detail"><td colspan="${4+(R?1:0)+(t==="cut"?1:0)}">${docDetail(d.lines,t,t==="cut"?"":d.notes)}</td></tr>`:""}`; }).join("");
   return `<div class="card"><h2>Recent ${title}${all.length>n?` <span class="muted" style="font-weight:400;font-size:13px">(last ${n} of ${all.length} — all in History)</span>`:""}</h2><div class="tw"><table class="stack doclist"><thead><tr><th>Date</th><th>No.</th><th>${V?"Vendor":"Client / Site"}</th>${t==="cut"?"<th>Cut</th>":""}${R?'<th class="n">Amount</th>':""}<th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`; }
-async function delDoc(t,key){ const lines=S.d.transactions.filter(x=>x.type===t&&(x.batch_id||("id"+x.id))===key); if(!lines.length) return; const f=lines[0];
-  if(!(await ask(`Delete ${TYPES[t]} ${f.ref||""}${f.party?" ("+f.party+")":""} — all ${lines.length} line${lines.length===1?"":"s"}?\n\nStock goes back to how it was before this entry. This can't be undone.`,"Delete"))) return;
-  try{ await DB.remove("transactions", lines.map(x=>x.id)); S.docOpen=null; await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
-function recentList(n,type){ const r=[...S.d.transactions].filter(t=>t.type!=="consume"&&(!type||t.type===type)).sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
+
+function recentList(n,type){ const r=[...(S.d.allTx||S.d.transactions)].filter(t=>t.type!=="consume"&&(!type||t.type===type)).sort((a,b)=>b.id-a.id).slice(0,n); if(!r.length) return "";
   return `<div class="card"><h2>Last ${n} ${type?TYPES[type]:""} entries</h2><div class="tw"><table class="stack tx"><thead><tr><th>Date · Type</th><th>Item</th><th>Location</th><th class="n">Qty</th><th class="n">Amount</th><th>Details</th><th></th></tr></thead><tbody>${r.map(t=>txRow(t,true)).join("")}</tbody></table></div></div>`; }
-async function delTx(id){ const t=S.d.transactions.find(x=>x.id===id); if(!t) return; const it=itemById(t.item_id);
-  const isProd=(t.type==="production"||t.type==="cut")&&t.batch_id;
-  if(!(await ask(`Delete this ${TYPES[t.type].toLowerCase()} line: ${fmtN(Math.abs(num(t.qty)))} × ${it?it.name:""} (${fmtD(t.tx_date)}${t.ref?", "+t.ref:""})?${isProd?(t.type==="cut"?"\n\nThe whole cutting entry (full piece used + all cut pieces) will be deleted together.":"\n\nThe materials used for this batch will be put back too."):""}\n\nThis can't be undone.`,"Delete"))) return;
-  try{ const ids = isProd ? S.d.transactions.filter(x=>x.batch_id===t.batch_id).map(x=>x.id) : [id]; await DB.remove("transactions", ids); await reload(); render(); toast("Deleted"); }catch(e){ toast(e.message,1); } }
+// ---------- Cancel (no delete): the entry stays visible, marked CANCELLED, and stops counting for stock / BOMs / reports
+const canCancel = t => MODE!=="gsheet-api" || S.role==="admin" || (S.role==="manager" && (t==="dc"||t==="cut"));
+const STOCK_NOTE={dc:"The items go back into stock.",sret:"The returned items are taken out of stock again.",purchase:"The stock this purchase added is taken out again.",pret:"The items go back into stock.",
+  cut:"The full piece goes back into stock and the cut pieces are taken out.",transfer:"The items move back to where they came from.",adjustment:"The stock change is undone.",production:"The produced items are taken out and the materials used go back.",
+  bom:"A BOM is a request only — stock does not change.",po:"A purchase order is a request only — stock does not change."};
+async function cancelLines(lines){ if(!lines.length) return; const f=lines[0], t=f.type;
+  if(!canCancel(t)) return toast("Only an Admin can cancel this entry",1);
+  let extra=""; if(t==="bom"){ const key=f.batch_id||("id"+f.id); const dcs=[...new Set(S.d.transactions.filter(x=>x.type==="dc"&&x.against===key).map(x=>x.ref||"DC"))]; if(dcs.length) extra=`\n\n${dcs.join(", ")} ${dcs.length>1?"were":"was"} made against this BOM and ${dcs.length>1?"stay":"stays"} as ${dcs.length>1?"they are":"it is"} (cancel ${dcs.length>1?"them":"it"} separately if needed).`; }
+  const label=`${TYPES[t]}${f.ref?" "+f.ref:""}${f.party?" ("+f.party+")":""}`;
+  const reason=await ask(`Cancel ${label}${lines.length>1?` — all ${lines.length} lines`:""}?\n\n${STOCK_NOTE[t]||""}${extra}\n\nThe entry stays in the list and history marked CANCELLED. Reason (optional):`,"Cancel entry","","Keep entry");
+  if(reason===null) return;
+  try{ await DB.cancel(lines.map(x=>x.id), String(reason).trim().slice(0,200)); S.docOpen=null; S.bomOpen=null; await reload(); render(); toast(`${label} cancelled${["dc","pret"].includes(t)?" — stock added back":""}`); }catch(e){ toast(e.message,1); } }
+function cancelDoc(t,key){ return cancelLines((S.d.allTx||S.d.transactions).filter(x=>x.type===t&&!x.cancelled&&(x.batch_id||("id"+x.id))===key)); }
+function cancelTx(id){ const all=S.d.allTx||S.d.transactions, t=all.find(x=>x.id===id); if(!t) return;
+  return cancelLines(t.batch_id ? all.filter(x=>x.batch_id===t.batch_id&&!x.cancelled&&(x.type===t.type||(t.type==="production"&&x.type==="consume"))) : [t]); }
 
 // ---------------- items
 S.itemQ=""; S.itemF="";
@@ -923,8 +940,8 @@ function vItems(){
   ${list.map(i=>`<tr ${isAdmin()?`style="cursor:pointer" onclick="editItem(${i.id})"`:""}><td>${esc(i.sku)}</td><td><b>${esc(i.name)}</b>${i.type==="Material"?' <span class="muted">(material)</span>':""}${i.active===false?' <span class="muted">(inactive)</span>':""}</td><td>${esc(i.category||"")}</td><td class="n">${fmtM2(i.unit_cost)}</td><td class="n"><b>${fmtN(i.stock)}</b> ${esc(i.unit||"")}</td><td class="n">${fmtN(i.reorder_level)}</td><td class="n">${fmtM(i.value)}</td><td>${pill(i.status)}</td><td class="n">${fmtN(i.purchased)}</td><td class="n">${fmtN(i.issued)}</td><td class="n">${fmtN(i.requested)}</td><td>${fmtD(i.last_in)}</td><td>${fmtD(i.last_out)}</td></tr>`).join("")||`<tr><td colspan="13" class="muted">No items.</td></tr>`}
   </table></div><p class="muted">${list.length} items${isAdmin()?" · click a row to edit":""} · purchased / delivered / requested are all-time</p></div>`;
 }
-function ask(msg, okLabel, input){ return new Promise(res=>{ const isIn=input!==undefined;
-  const m=modal(`<p style="white-space:pre-wrap;margin-top:0">${esc(msg)}</p>${isIn?`<input id="askin" style="width:100%" value="${esc(input)}">`:""}<div class="row" style="margin-top:14px"><button class="b" id="aok">${esc(okLabel||"OK")}</button><button class="b2" id="acn">Cancel</button></div>`);
+function ask(msg, okLabel, input, noLabel){ return new Promise(res=>{ const isIn=input!==undefined;
+  const m=modal(`<p style="white-space:pre-wrap;margin-top:0">${esc(msg)}</p>${isIn?`<input id="askin" style="width:100%" value="${esc(input)}">`:""}<div class="row" style="margin-top:14px"><button class="b" id="aok">${esc(okLabel||"OK")}</button><button class="b2" id="acn">${esc(noLabel||"Cancel")}</button></div>`);
   const done=v=>{ m.remove(); res(v); }; $("#aok",m).onclick=()=>done(isIn?$("#askin",m).value:true); $("#acn",m).onclick=()=>done(isIn?null:false);
   m.onclick=e=>{ if(e.target===m) done(isIn?null:false); }; setTimeout(()=>{ const f=$(isIn?"#askin":"#aok",m); f&&f.focus(); },0); }); }
 function modal(html){ const m=document.createElement("div"); m.className="modal"; m.innerHTML=`<div class="card">${html}</div>`; m.onclick=e=>{ if(e.target===m) m.remove(); }; document.body.appendChild(m); return m; }
@@ -966,7 +983,7 @@ function vLocs(){
 // ---------------- history
 S.h={type:"",q:"",from:"",to:"",loc:""};
 function vHist(){ const h=S.h; const q=h.q.toLowerCase();
-  const list=S.d.transactions.filter(t=>(!h.type||t.type===h.type)&&(!h.from||t.tx_date>=h.from)&&(!h.to||t.tx_date<=h.to)&&(!h.loc||t.location_id==h.loc||t.to_location_id==h.loc)&&(!q||(()=>{const it=itemById(t.item_id);return ((it?it.sku+" "+it.name:"")+" "+[t.party,t.ref,t.notes,t.reason].join(" ")).toLowerCase().includes(q);})())).sort((a,b)=>b.tx_date.localeCompare(a.tx_date)||b.id-a.id);
+  const list=(S.d.allTx||S.d.transactions).filter(t=>(!h.type||t.type===h.type)&&(!h.from||t.tx_date>=h.from)&&(!h.to||t.tx_date<=h.to)&&(!h.loc||t.location_id==h.loc||t.to_location_id==h.loc)&&(!q||(()=>{const it=itemById(t.item_id);return ((it?it.sku+" "+it.name:"")+" "+[t.party,t.ref,t.notes,t.reason].join(" ")).toLowerCase().includes(q);})())).sort((a,b)=>b.tx_date.localeCompare(a.tx_date)||b.id-a.id);
   const shown=list.slice(0,500);
   return `<div class="card"><div class="row">
     <select onchange="S.h.type=this.value;render()"><option value="">All types</option>${Object.entries(TYPES).filter(([k])=>k!=="sale").map(([k,v])=>`<option value="${k}" ${h.type===k?"selected":""}>${v}</option>`).join("")}</select>
@@ -991,17 +1008,17 @@ function rpItemOk(it,R){ const q=R.item.trim().toLowerCase(); return (!q||(it.sk
 function rpPartyOk(p,R){ const q=R.party.trim().toLowerCase(); return !q||String(p||"").toLowerCase().includes(q); }
 function rpData(){ const R=rpState(); const tx=S.d.transactions;
   if(R.kind==="docs"){ const g={};
-    tx.filter(t=>t.type!=="consume"&&(!R.type||t.type===R.type)&&rpInRange(t,R)&&(!R.loc||t.location_id==R.loc||t.to_location_id==R.loc)&&rpPartyOk(t.party,R)).forEach(t=>{
-      const k=t.type+"|"+(t.batch_id||("id"+t.id)); (g[k]||(g[k]={type:t.type,ref:t.ref,date:t.tx_date,party:t.party,loc:t.location_id,by:t.created_by,lines:[]})).lines.push(t); });
+    (S.d.allTx||tx).filter(t=>t.type!=="consume"&&(!R.type||t.type===R.type)&&rpInRange(t,R)&&(!R.loc||t.location_id==R.loc||t.to_location_id==R.loc)&&rpPartyOk(t.party,R)).forEach(t=>{
+      const k=t.type+"|"+(t.batch_id||("id"+t.id)); (g[k]||(g[k]={type:t.type,ref:t.ref,date:t.tx_date,party:t.party,loc:t.location_id,by:t.created_by,cancelled:t.cancelled,lines:[]})).lines.push(t); });
     let docs=Object.values(g); if(R.item.trim()) docs=docs.filter(d=>d.lines.some(x=>{ const it=itemById(x.item_id); return ((it?it.sku+" "+it.name:"")+" "+(x.item_name||"")).toLowerCase().includes(R.item.trim().toLowerCase()); }));
     docs.sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.ref||"").localeCompare(String(a.ref||"")));
-    const head=["Date","Type","No.","Client / Vendor","Warehouse","Value (Rs.)","Entered by"];
+    const head=["Date","Type","No.","Client / Vendor","Warehouse","Value (Rs.)","Entered by","Status"];
     const rows=docs.map(d=>{ const units=new Set(d.lines.map(x=>(itemById(x.item_id)||{}).unit||"")); const qty=d.lines.reduce((s,x)=>s+Math.abs(num(x.qty)),0);
       const val=["po","purchase","dc","sret","pret"].includes(d.type)?d.lines.reduce((s,x)=>s+num(x.qty)*num(x.unit_cost),0):null;
-      return [fmtD(d.date),TYPES[d.type],d.ref||"",d.party||"",locName(d.loc),val==null?"":val,d.by||""]; });
+      return [fmtD(d.date),TYPES[d.type],d.ref||"",d.party||"",locName(d.loc),val==null?"":val,d.by||"",d.cancelled?"Cancelled":"Active"]; });
     docs.forEach(d=>d.key=d.type+"|"+(d.lines[0].batch_id||("id"+d.lines[0].id)));
-    const tot=rows.reduce((s,r)=>s+(num(r[5])||0),0);
-    return {head,rows,docs,num:[5],money:[5],total:["","","Total","","",tot,""],note:`${rows.length} documents`}; }
+    const tot=rows.reduce((s,r)=>s+(r[7]==="Cancelled"?0:(num(r[5])||0)),0), nc=rows.filter(r=>r[7]==="Cancelled").length;
+    return {head,rows,docs,num:[5],money:[5],total:["","","Total","","",tot,"",nc?"excl. cancelled":""],note:`${rows.length} documents${nc?` (${nc} cancelled)`:""}`}; }
   if(R.kind==="stock"){ const items=S.d.items.filter(i=>rpItemOk(i,R)); const m={}; items.forEach(i=>m[i.id]={open:0,inn:0,out:0});
     tx.forEach(t=>{ const r=m[t.item_id]; if(!r||(!R.loc&&t.type==="transfer")) return; txEffect(t).forEach(([loc,d])=>{ if(R.loc&&loc!=R.loc) return; if(R.from&&t.tx_date<R.from) r.open+=d; else if(!R.to||t.tx_date<=R.to){ if(d>0) r.inn+=d; else r.out-=d; } }); });
     const head=["SKU","Item","Category","Unit","Opening","In","Out","Closing","Rate (Rs.)","Closing value (Rs.)"];
@@ -1051,7 +1068,8 @@ function vReports(){ const R=rpState(), D=rpData();
     <p class="muted rpnote">${esc(RP_KINDS.find(k=>k[0]===R.kind)[1])} · ${R.from?fmtD(R.from):"start"} to ${R.to?fmtD(R.to):"today"} · ${R.loc?"<b>"+esc(locName(+R.loc))+"</b>":"all warehouses"} · ${esc(D.note)}</p>
     <div class="tw"><table class="stack rpt"><thead><tr>${D.head.map((h,k)=>`<th class="${D.num.includes(k)?"n":""}">${esc(h)}</th>`).join("")}${D.docs||D.parties?"<th></th>":""}</tr></thead><tbody>
       ${D.rows.slice(0,1000).map((r,i)=>{ const key=D.docs?D.docs[i].key:D.parties?"p|"+D.parties[i]:null, open=key&&S.rpOpen===key;
-        return `<tr class="${open?"sel":""}">${r.map((v,k)=>`<td data-l="${esc(D.head[k])}" class="${D.num.includes(k)?"n":""}">${cell(v,k)}</td>`).join("")}${key?`<td class="act"><button class="b2 sm" onclick="rpOpen('${esc(key)}')">${open?"Hide":"View"}</button>${D.docs&&DOC_META[D.docs[i].type]&&D.docs[i].lines[0].batch_id?`<button class="b2 sm" onclick="makePdf('${esc(D.docs[i].lines[0].batch_id)}')">PDF</button>`:""}</td>`:""}</tr>
+        const cx=D.docs&&D.docs[i].cancelled;
+        return `<tr class="${open?"sel":""} ${cx?"cxl":""}">${r.map((v,k)=>`<td data-l="${esc(D.head[k])}" class="${D.num.includes(k)?"n":""}">${cx&&v==="Cancelled"?tag("CANCELLED","r"):cell(v,k)}</td>`).join("")}${key?`<td class="act"><button class="b2 sm" onclick="rpOpen('${esc(key)}')">${open?"Hide":"View"}</button>${D.docs&&DOC_META[D.docs[i].type]&&D.docs[i].lines[0].batch_id?`<button class="b2 sm" onclick="makePdf('${esc(D.docs[i].lines[0].batch_id)}')">PDF</button>`:""}</td>`:""}</tr>
         ${open?`<tr class="detail"><td colspan="${D.head.length+1}">${D.docs?docDetail(D.docs[i].lines,D.docs[i].type,D.docs[i].lines[0].notes):partyDocs(D.parties[i],D.ptypes)}</td></tr>`:""}`; }).join("")||`<tr><td colspan="${D.head.length}" class="muted" style="text-align:center">Nothing matches these filters.</td></tr>`}
       ${D.total&&D.rows.length?`<tr class="tot">${D.total.map((v,k)=>`<td class="${D.num.includes(k)?"n":""}" ${v===""?"":`data-l="${esc(D.head[k])}"`}><b>${cell(v,k)}</b></td>`).join("")}${D.docs||D.parties?"<td></td>":""}</tr>`:""}</tbody></table></div>
     ${D.rows.length>1000?`<p class="muted">Showing 1000 of ${D.rows.length} — export CSV for all.</p>`:""}</div>`; }
