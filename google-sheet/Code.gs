@@ -276,7 +276,8 @@ function ensureSetup_() {
 }
 
 // Company details printed on PDFs (Settings tab rows). Admin edits them in the app: Setup → Company details.
-var COMPANY_KEYS = { name: 'Business name', address: 'Address', gstin: 'GSTIN', phone: 'Phone', email: 'Email' };
+var COMPANY_KEYS = { name: 'Business name', address: 'Address', gstin: 'GSTIN', phone: 'Phone', email: 'Email',
+  bom_format: 'BOM Format No', bom_rev: 'BOM Rev No', bom_revdate: 'BOM Rev Date' };
 function settingsRows_() {
   var st = ss_().getSheetByName('Settings'), last = st.getLastRow();
   return { st: st, vals: last >= 2 ? st.getRange(2, 1, last - 1, 2).getDisplayValues() : [] };
