@@ -21,7 +21,7 @@ var TABLES = {
   vendors:      { tab: 'Vendors',      cols: ['id','name','contact','phone','email','lead_days','notes','created_at'] },
   items:        { tab: 'Items',        cols: ['id','sku','name','category','type','unit','vendor_id','unit_cost','sell_price','reorder_level','reorder_qty','active','created_at'] },
   bom:          { tab: 'BOM',          cols: ['id','finished_item_id','material_item_id','qty_per_unit','created_at'] },
-  transactions: { tab: 'Transactions', cols: ['id','tx_date','type','item_id','location_id','to_location_id','qty','unit_price','unit_cost','discount','party','ref','reason','notes','batch_id','created_by','created_at','item_name','against'] }
+  transactions: { tab: 'Transactions', cols: ['id','tx_date','type','item_id','location_id','to_location_id','qty','unit_price','unit_cost','discount','party','ref','reason','notes','batch_id','created_by','created_at','item_name','against','cancelled'] }
 };
 var NUM_COLS = ['id','lead_days','vendor_id','unit_cost','sell_price','reorder_level','reorder_qty','finished_item_id','material_item_id','qty_per_unit','item_id','location_id','to_location_id','qty','unit_price','discount'];
 var BOOL_COLS = ['active'];
@@ -69,6 +69,7 @@ function api(req) {
       case 'remove': remove_(req.table, req.ids || []); return true;
       case 'report': writeReport_(req.rows || []); return true;
       case 'company': writeCompany_(req.values || {}); return true;
+      case 'cancel': return cancel_(req.ids || [], req.note || '');
       default: throw new Error('Unknown operation');
     }
   } finally {
@@ -115,6 +116,7 @@ function authorize_(req) {
       throw new Error('Only an Admin or Warehouse Manager can create a Delivery Challan or a Cutting entry.');
     return;
   }
+  if (req.op === 'cancel' && CURRENT_ROLE === 'manager') return;   // cancel_ allows a manager only DCs / cutting
   // Manager may add the cut-piece items that a Cutting entry creates
   if (req.op === 'insert' && req.table === 'items' && CURRENT_ROLE === 'manager' &&
       [].concat(req.rows || []).every(function (r) { return r && r.category === 'Cut pieces'; })) return;
@@ -399,6 +401,7 @@ function validate_(t, r, ctx) {
   if (t === 'transactions') {
     if (TX_TYPES.indexOf(r.type) < 0) throw new Error('Unknown entry type.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(r.tx_date || '')) throw new Error('Date must be YYYY-MM-DD.');
+    r.cancelled = null;   // new entries are never born cancelled
     if (r.type === 'bom' && r.item_id == null) {
       // new item request on a BOM requisition — not in the item list yet
       if (!r.item_name) throw new Error('Item not found.');
@@ -473,6 +476,22 @@ function update_(t, id, patch) {
   var r = Object.assign({}, tbl.rows[i], clean_(t, patch));
   validate_(t, r, ctx);
   writeRows_(tbl.sh, t, [r], tbl.rowNums[i]);
+}
+
+// Cancel (instead of delete): the rows stay in the sheet, marked "Cancelled by … on …", and no longer count for stock.
+function cancel_(ids, note) {
+  ids = ids.map(Number);
+  var t = readTable_('transactions'), col = TABLES.transactions.cols.indexOf('cancelled') + 1, hit = [];
+  t.rows.forEach(function (r, k) { if (ids.indexOf(r.id) >= 0 && !r.cancelled) hit.push(k); });
+  if (!hit.length) throw new Error('Nothing to cancel — it is already cancelled or was not found.');
+  hit.forEach(function (k) { var r = t.rows[k];
+    if (CURRENT_ROLE !== 'admin' && !(CURRENT_ROLE === 'manager' && (r.type === 'dc' || r.type === 'cut')))
+      throw new Error('Only an Admin can cancel this entry.'); });
+  var when = new Date(), pad = function (n) { return (n < 10 ? '0' : '') + n; };
+  var stamp = 'Cancelled by ' + (CURRENT_USER || 'user') + ' on ' + when.getFullYear() + '-' + pad(when.getMonth() + 1) + '-' + pad(when.getDate()) +
+    (String(note || '').trim() ? ': ' + String(note).trim().slice(0, 200) : '');
+  hit.forEach(function (k) { t.sh.getRange(t.rowNums[k], col).setNumberFormat('@').setValue(stamp); });
+  return hit.length;
 }
 
 function remove_(t, ids) {
